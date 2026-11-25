@@ -105,8 +105,16 @@ func Compact(v float64) string {
 	case a >= 1e6:
 		return Signed(strconv.FormatFloat(v/1e6, 'f', 2, 64)) + "M"
 	case a >= 1e3:
-		return sign(math.Round(v/1e3)) + group(whole(a/1e3)) + "K"
+		s := ""
+		if math.Round(v/1e3) < 0 {
+			s = Minus
+		}
+		return s + group(whole(a/1e3)) + "K"
 	default:
-		return sign(math.Round(v)) + group(whole(a))
+		s := ""
+		if math.Round(v) < 0 {
+			s = Minus
+		}
+		return s + group(whole(a))
 	}
 }

@@ -27,6 +27,8 @@ func TestFormatters(t *testing.T) {
 		{"Compact negative hundreds", Compact(-412), "−412"},
 		{"Compact negative thousands", Compact(-123456), "−123K"},
 		{"Compact rounds to zero, no sign", Compact(-0.4), "0"},
+		{"Compact positive wears no sign", Compact(412), "412"},
+		{"Compact positive thousands wear no sign", Compact(123456), "123K"},
 	}
 
 	for _, tt := range tests {
