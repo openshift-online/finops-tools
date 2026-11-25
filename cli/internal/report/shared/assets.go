@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"html/template"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -49,7 +50,7 @@ func InlineCSS() template.CSS {
 			sb.WriteString(font.family)
 			sb.WriteString("\";\n")
 			sb.WriteString("  font-weight: ")
-			sb.WriteString(itoa(font.weight))
+			sb.WriteString(strconv.Itoa(font.weight))
 			sb.WriteString(";\n")
 			sb.WriteString("  font-style: normal;\n")
 			sb.WriteString("  src: url(data:font/woff2;base64,")
@@ -77,22 +78,4 @@ func InlineCSS() template.CSS {
 	})
 
 	return inlineCSS
-}
-
-// itoa converts an integer to a string without importing strconv.
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	if n < 0 {
-		return "-" + itoa(-n)
-	}
-	var buf [20]byte
-	i := len(buf) - 1
-	for n > 0 {
-		buf[i] = byte('0' + n%10)
-		n /= 10
-		i--
-	}
-	return string(buf[i+1:])
 }

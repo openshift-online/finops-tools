@@ -128,7 +128,7 @@ func TestEmbeddedFontsAreWOFF2(t *testing.T) {
 // TestOFLLicensePresent verifies the OFL license file is present and contains
 // the expected license text.
 func TestOFLLicensePresent(t *testing.T) {
-	licensePath := "/Users/aaronrhoney/Desktop/finops-tools/cli/internal/report/shared/assets/fonts/OFL.txt"
+	licensePath := "assets/fonts/OFL.txt"
 	data, err := os.ReadFile(licensePath)
 	if err != nil {
 		t.Fatalf("Failed to read %s: %v", licensePath, err)
