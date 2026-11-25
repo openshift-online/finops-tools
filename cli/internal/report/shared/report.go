@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
+	"unicode"
 )
 
 // Comparison carries a delta and its formatted representation. Direction is
@@ -83,9 +85,9 @@ type Report struct {
 	SourceJSON string // the core struct marshalled once, for the JSON export (R-7.3)
 }
 
-// Validate reports every structural violation it can see, as a joined error.
-// At this task it checks shape only; Task 4 adds the partial-name check once
-// a parsed template set exists, and Task 9 adds the figure and series checks.
+// Validate reports every structural violation it can see, as a joined error:
+// the shape of the panels, scopes and sections, and the existence of every
+// partial a section names. Task 9 adds the figure and series checks.
 func Validate(r Report) error {
 	var errs []error
 
@@ -99,6 +101,24 @@ func Validate(r Report) error {
 	allSections := append([]Section{}, r.Shared...)
 	for _, panel := range r.Panels {
 		allSections = append(allSections, panel.Sections...)
+	}
+
+	// A scope ID is structural: the shell interpolates it into the panel
+	// element id ("panel-<scope>") and, when there is more than one panel,
+	// into every section anchor ("<scope>-<section>"). An id that is empty,
+	// repeated or carrying whitespace produces the duplicate and unreachable
+	// anchors the namespacing rule exists to prevent (R-2.3, R-10.2).
+	seenScopes := make(map[string]bool)
+	for pi, panel := range r.Panels {
+		switch id := panel.Scope.ID; {
+		case id == "":
+			errs = append(errs, fmt.Errorf("panel %d scope %q has empty ID", pi, panel.Scope.Label))
+		case strings.ContainsFunc(id, unicode.IsSpace):
+			errs = append(errs, fmt.Errorf("panel %d scope ID %q contains whitespace", pi, id))
+		case seenScopes[id]:
+			errs = append(errs, fmt.Errorf("panel %d has duplicate scope ID %q", pi, id))
+		}
+		seenScopes[panel.Scope.ID] = true
 	}
 
 	// Track IDs within each panel to detect duplicates.

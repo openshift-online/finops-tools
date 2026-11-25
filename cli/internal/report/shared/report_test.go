@@ -313,6 +313,87 @@ func TestValidate(t *testing.T) {
 			wantErr: true,
 			errText: "s-shared-dup",
 		},
+		// A scope ID is structural from Task 4 onwards: the shell interpolates
+		// it into the panel element id ("panel-<scope>") and, when there is
+		// more than one panel, into every section anchor
+		// ("<scope>-<section>"). An id that is empty, repeated or carrying
+		// whitespace produces exactly the duplicate and unreachable anchors
+		// the namespacing rule exists to prevent.
+		{
+			name: "empty scope ID",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "", Label: "Production"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `panel 0 scope "Production"`,
+		},
+		{
+			name: "duplicate scope IDs across panels",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "prod", Label: "Production"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+					{
+						Scope:    Scope{ID: "prod", Label: "Production again"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate scope ID "prod"`,
+		},
+		{
+			name: "scope ID carrying whitespace",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all payers", Label: "All payers"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "contains whitespace",
+		},
+		{
+			name: "well-formed two-panel report",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "prod", Label: "Production"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+					{
+						Scope:    Scope{ID: "stg", Label: "Staging"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {
