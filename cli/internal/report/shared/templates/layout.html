@@ -1,0 +1,99 @@
+{{- /*
+layout — the page frame (modules.md § Shell, R-5.4).
+
+Document order is masthead → provenance → scope strip → contents rail + main
+→ footnotes → brand tag, and nothing may be reordered without changing R-5.4.
+
+The scope axis appears twice and the section axis once: panels become the tab
+strip, panels become the panels, and every section is dispatched through
+band.html's {{partial .Partial .VM}} (R-2.7). The remaining ranges walk flat
+lists of strings — metadata pairs, rail links, footnotes — and dispatch
+nothing.
+
+The stylesheet is inlined, never linked (R-3.1, R-3.5). There is exactly one
+<style> and one <script> for behaviour; the source-data block is a
+non-executable application/json island and is omitted when there is no data.
+*/ -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+<div class="shell" data-report="{{.Slug}}" data-month="{{.Month}}">
+
+  <div class="masthead">
+    <div class="row">
+      <div>
+        <div class="org">{{.Org}}</div>
+        <h1>{{.Title}}</h1>
+      </div>
+      <dl>
+{{- range .Meta}}
+        <div><dt>{{.Term}}</dt><dd>{{.Value}}</dd></div>
+{{- end}}
+      </dl>
+      <div class="mact">
+        <button type="button" id="dl-csv">All tables · CSV</button>
+        <button type="button" id="dl-json">Source data · JSON</button>
+      </div>
+    </div>
+{{- with .Provenance}}
+    <div class="provenance"><b>{{.Label}}</b><span>{{.Text}}</span></div>
+{{- end}}
+  </div>
+
+{{- if .Multi}}
+
+  <div class="scopes" id="scopes" role="tablist" aria-label="Scope">
+{{- range .Panels}}
+    <button type="button" role="tab" id="{{.TabID}}" data-scope="{{.Scope.ID}}" aria-controls="{{.ID}}" aria-selected="{{.Selected}}">{{.Scope.Label}}</button>
+{{- end}}
+  </div>
+{{- end}}
+
+  <div class="body">
+    <nav class="contents" aria-label="Contents">
+      <div class="ct">Contents</div>
+      <ol>
+{{- range .Rail}}
+        <li><a href="{{.Href}}">{{.Label}}</a></li>
+{{- end}}
+      </ol>
+    </nav>
+    <main>
+{{- range .Shared}}
+      {{template "band" .}}
+{{- end}}
+{{- range .Panels}}
+      <div class="scope-panel" id="{{.ID}}" data-scope="{{.Scope.ID}}"{{if $.Multi}} role="tabpanel" aria-labelledby="{{.TabID}}"{{end}}>
+{{- if $.Multi}}
+        <h2 class="scopehead">{{.Scope.Label}}</h2>
+{{- end}}
+{{- range .Bands}}
+      {{template "band" .}}
+{{- end}}
+      </div>
+{{- end}}
+    </main>
+  </div>
+
+  <footer>
+    <div class="inner">
+      <div class="fn">
+{{- range .Footnotes}}
+        <p>{{.}}</p>
+{{- end}}
+      </div>
+      <div class="brand">{{.Brand}}</div>
+    </div>
+  </footer>
+
+</div>
+{{if .SourceJSON}}<script type="application/json" id="source-data">{{.SourceJSON}}</script>
+{{end}}<script>{{.JS}}</script>
+</body>
+</html>

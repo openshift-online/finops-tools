@@ -71,16 +71,16 @@ type Panel struct {
 
 // Report is the top-level view model for the HTML render layer.
 type Report struct {
-	Org        string     // "Cloud Financial Operations"
+	Org        string // "Cloud Financial Operations"
 	Title      string
-	Slug       string     // export filename stem, e.g. "costs" (R-7.11)
-	Month      string     // "2026-07", for export filenames (R-7.11)
+	Slug       string // export filename stem, e.g. "costs" (R-7.11)
+	Month      string // "2026-07", for export filenames (R-7.11)
 	Meta       []MetaPair
-	Provenance *Banner    // nil for a production run; omitted entirely, never empty
-	Shared     []Section  // sections that do not vary by scope (R-2.9)
+	Provenance *Banner   // nil for a production run; omitted entirely, never empty
+	Shared     []Section // sections that do not vary by scope (R-2.9)
 	Panels     []Panel
 	Footnotes  []string
-	SourceJSON string     // the core struct marshalled once, for the JSON export (R-7.3)
+	SourceJSON string // the core struct marshalled once, for the JSON export (R-7.3)
 }
 
 // Validate reports every structural violation it can see, as a joined error.
@@ -129,10 +129,18 @@ func Validate(r Report) error {
 
 	// Check all sections for non-struct VMs (R-2.6). A nil VM is allowed
 	// (not every section has a view model), but a non-nil VM must be a
-	// concrete struct — never a map, scalar, slice, or pointer.
+	// concrete struct — never a map, scalar, slice, or pointer. A Partial
+	// must name a template in the parsed set (R-2.5).
 	for _, s := range allSections {
 		if s.VM != nil && reflect.ValueOf(s.VM).Kind() != reflect.Struct {
 			errs = append(errs, fmt.Errorf("section %q VM must be a struct, got %s (R-2.6)", s.ID, reflect.ValueOf(s.VM).Kind()))
+		}
+		// A Partial must name a template in the parsed set (R-2.5). The set
+		// is asked directly, so there is no registry to keep in step with it.
+		// An empty Partial is valid: the band renders its heading and lede
+		// and no body.
+		if s.Partial != "" && templates.Lookup(s.Partial) == nil {
+			errs = append(errs, fmt.Errorf("section %q names undefined partial %q (R-2.5)", s.ID, s.Partial))
 		}
 	}
 
