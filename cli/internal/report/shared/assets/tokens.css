@@ -1,0 +1,90 @@
+/* FinOps report design tokens.
+   Single source of truth for colour, type and rule values. Nothing in a report
+   template may contain a raw hex value: every colour here has a name, and a
+   colour that has no name here does not belong in a report. */
+
+:root {
+  color-scheme: light;
+
+  --bg: #FFFFFF;
+  --ink: #151515;
+  --text-2: #374151;
+  --muted: #4B5563;
+  --rule: #DDE3EA;
+  --rule-strong: #C3CCD8;
+  --panel: #EEF2F7;
+  --panel-blue: #E4ECF5;
+
+  --navy: #14213D;
+  --navy-2: #2B4468;
+  --slate: #3D5A80;
+  --mist: #98C1D9;
+  --pale: #D6E4EE;
+
+  --coral-text: #C94A28;
+  --coral: #E0603F;
+  --coral-light: #EFA48D;
+  --coral-tint: #FCE6DF;
+  --coral-dark: #8A3418;
+
+  --aqua-text: #177E6E;
+  --aqua: #1F9E89;
+  --aqua-light: #6CC5B5;
+  --aqua-tint: #DDF3EF;
+  --aqua-dark: #0E5A4F;
+
+  --amber: #D98E04;
+  --amber-dark: #7A5200;
+  --cream: #FFF7E0;
+
+  /* Surfaces and lines that had been raw hex in the component stylesheet.
+     A colour with no name here may not appear in a report (R-4.1). */
+  --cream-border: #EAD9A8;   /* the provenance banner's rule */
+  --zebra: #F7F9FC;          /* alternating table row fill */
+
+  /* Channel tokens, for the two colours that are used at partial alpha.
+     Written for rgb(var(--x) / a), so the alpha stays in the call site and
+     the hue stays here. */
+  --coral-rgb: 224 96 63;        /* = --coral      #E0603F */
+  --aqua-text-rgb: 23 126 110;   /* = --aqua-text  #177E6E */
+
+  /* ── Chart series ──────────────────────────────────────────────────────
+     Not interchangeable with the semantic colours above. These are snapped
+     into the light-mode OKLCH band and validated; see REQUIREMENTS.md § 4.3
+     for the validator output. Do not substitute a brand token for one of
+     these, and do not add a fourth categorical slot. */
+
+  /* Categorical — identity, unordered. Fixed order. Three slots, no more. */
+  --series-1: #3153A0;
+  --series-2: #CD5536;
+  --series-3: #109580;
+
+  /* Sequential — magnitude. One hue, monotonic lightness, L 0.256 → 0.871.
+     Label ink: white on steps 1-3, var(--ink) on steps 4-6. */
+  --seq-1: #112144;
+  --seq-2: #2E4371;
+  --seq-3: #4F689B;
+  --seq-4: #758DBE;
+  --seq-5: #9EB1D8;
+  --seq-6: #C9D5EB;
+
+  /* Diverging — polarity about a real zero. Orange below, white at zero,
+     green above; wings symmetric in lightness to |dL| <= 0.0009.
+     Steps are indexed 0-12 with the midpoint at 6. */
+  --div-0: #743A00;
+  --div-1: #AA5904;
+  --div-2: #D78443;
+  --div-3: #F0AD7E;
+  --div-4: #FACFB2;
+  --div-5: #FFECE0;
+  --div-6: #FFFFFF;
+  --div-7: #E4F6E6;
+  --div-8: #BEE5C3;
+  --div-9: #90D09A;
+  --div-10: #5BB16D;
+  --div-11: #258741;
+  --div-12: #015C24;
+
+  --sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+}
