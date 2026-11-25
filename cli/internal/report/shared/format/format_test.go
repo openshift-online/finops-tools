@@ -24,6 +24,9 @@ func TestFormatters(t *testing.T) {
 		{"Count groups", Count(2596), "2,596"},
 		{"Signed leaves a date alone", Signed("2026-07-02"), "2026-07-02"},
 		{"Signed converts a leading hyphen", Signed("-42.8"), "−42.8"},
+		{"Compact negative hundreds", Compact(-412), "−412"},
+		{"Compact negative thousands", Compact(-123456), "−123K"},
+		{"Compact rounds to zero, no sign", Compact(-0.4), "0"},
 	}
 
 	for _, tt := range tests {

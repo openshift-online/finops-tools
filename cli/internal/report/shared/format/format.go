@@ -93,6 +93,10 @@ func Count(v float64) string { return group(whole(math.Abs(v))) }
 
 func SCount(v float64) string { return sign(math.Round(v)) + Count(v) }
 
+// Compact is like Money but for non-currency magnitudes. Departs from formatting.md § 4
+// in the K and default cases: the reference implementation passes a signed value to group(),
+// which adds a thousands comma immediately after the sign, rendering e.g. "-,412"
+// instead of "-412". This fixes that upstream defect to avoid visual parsing errors.
 func Compact(v float64) string {
 	a := math.Abs(v)
 	switch {
@@ -101,8 +105,8 @@ func Compact(v float64) string {
 	case a >= 1e6:
 		return Signed(strconv.FormatFloat(v/1e6, 'f', 2, 64)) + "M"
 	case a >= 1e3:
-		return Signed(group(whole(v/1e3))) + "K"
+		return sign(math.Round(v/1e3)) + group(whole(a/1e3)) + "K"
 	default:
-		return Signed(group(whole(v)))
+		return sign(math.Round(v)) + group(whole(a))
 	}
 }
