@@ -68,7 +68,7 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 		{
 			name:     "second script element",
 			doc:      `<script>console.log(1)</script><script>console.log(2)</script>`,
-			contains: "one <script>",
+			contains: "executable <script>",
 		},
 	}
 
@@ -133,13 +133,12 @@ func TestStaticChecksPassCleanReport(t *testing.T) {
 	}
 }
 
-// TestStaticChecksSeeThroughToMarkup is the other half: a document carrying
-// the real vendored stylesheet plus one <td style="color:#ff0000"> must yield
-// exactly one violation, naming #ff0000. A strip that silently swallowed the
-// markup too would pass TestStaticChecksPassCleanReport while checking nothing
-// at all.
+// TestStaticChecksSeeThroughToMarkup verifies that a document carrying the
+// real vendored stylesheet plus a raw colour in markup yields exactly one
+// violation. A strip that silently swallowed the markup too would pass
+// TestStaticChecksPassCleanReport while checking nothing at all.
 func TestStaticChecksSeeThroughToMarkup(t *testing.T) {
-	// Build a report with a raw colour violation in the markup
+	// Build a minimal valid report to get the stylesheet
 	r := Report{
 		Org:   "Cloud Financial Operations",
 		Title: "Test Report",
@@ -155,7 +154,7 @@ func TestStaticChecksSeeThroughToMarkup(t *testing.T) {
 					{
 						ID:      "s-test",
 						Title:   "Test Section",
-						Lede:    `This section has a <span style="color:#ff0000">red span</span>.`,
+						Lede:    "Clean section.",
 						Partial: "",
 					},
 				},
@@ -169,7 +168,11 @@ func TestStaticChecksSeeThroughToMarkup(t *testing.T) {
 		t.Fatalf("Render failed: %v", err)
 	}
 
-	violations := StaticChecks(buf.Bytes())
+	// Now inject a colour violation into the rendered HTML
+	html := buf.String()
+	html = strings.Replace(html, "Clean section.", `Clean section. <td style="color:#ff0000">Red</td>`, 1)
+
+	violations := StaticChecks([]byte(html))
 	if len(violations) != 1 {
 		t.Fatalf("expected exactly one violation, got %d: %v", len(violations), violations)
 	}
@@ -223,5 +226,100 @@ func TestStaticChecksAllowsJSONDataIsland(t *testing.T) {
 		if strings.Contains(v, "one <script>") {
 			t.Errorf("expected no violation for JSON data island, got: %q", v)
 		}
+	}
+}
+
+// TestRawColourDoesNotFireOnOrdinaryText verifies that the colour check does
+// not fire on hex-shaped strings in text content, hrefs, or other non-CSS
+// contexts. These are legitimate data values, not colour literals.
+func TestRawColourDoesNotFireOnOrdinaryText(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+	}{
+		{
+			name: "account alias with hex pattern",
+			doc:  `<td class="k">team#1234ab</td>`,
+		},
+		{
+			name: "service name with hex pattern",
+			doc:  `<td class="k">Amazon EC2 #abc</td>`,
+		},
+		{
+			name: "ticket number in footnote",
+			doc:  `<p>see ticket #4521 for detail</p>`,
+		},
+		{
+			name: "anchor href",
+			doc:  `<a href="#abcdef">jump</a>`,
+		},
+		{
+			name: "hex in class name",
+			doc:  `<div class="item-#ff00aa">content</div>`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			violations := StaticChecks([]byte(tt.doc))
+			for _, v := range violations {
+				if strings.Contains(v, "raw colour") {
+					t.Errorf("expected no colour violation for %s, got: %q", tt.name, v)
+				}
+			}
+		})
+	}
+}
+
+// TestRawColourFiresOnCSSContexts verifies that the colour check fires on
+// raw colour literals in CSS contexts: style attributes and SVG presentation
+// attributes.
+func TestRawColourFiresOnCSSContexts(t *testing.T) {
+	tests := []struct {
+		name     string
+		doc      string
+		contains string
+	}{
+		{
+			name:     "hex in style attribute",
+			doc:      `<td style="color:#ff0000">Red</td>`,
+			contains: "#ff0000",
+		},
+		{
+			name:     "rgba in style attribute",
+			doc:      `<td style="background:rgba(1,2,3,.4)">Box</td>`,
+			contains: "rgba(1,2,3,.4)",
+		},
+		{
+			name:     "hex in SVG fill",
+			doc:      `<rect fill="#112233" width="10"/>`,
+			contains: "#112233",
+		},
+		{
+			name:     "hex in SVG stroke",
+			doc:      `<line stroke="#aabbcc" x1="0"/>`,
+			contains: "#aabbcc",
+		},
+		{
+			name:     "rgb in color attribute",
+			doc:      `<text color="rgb(100,200,50)">Label</text>`,
+			contains: "rgb(100,200,50)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			violations := StaticChecks([]byte(tt.doc))
+			found := false
+			for _, v := range violations {
+				if strings.Contains(v, "raw colour") && strings.Contains(v, tt.contains) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("expected violation mentioning %q for %s, got: %v", tt.contains, tt.name, violations)
+			}
+		})
 	}
 }

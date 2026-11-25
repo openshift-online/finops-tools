@@ -3,6 +3,7 @@ package shared
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -115,12 +116,12 @@ func checkTitleOnWhyButton(doc []byte) []string {
 	return nil
 }
 
-// checkSQLInMarkup verifies that no SQL appears in the report (R-6.4, R-10.8).
+// checkSQLInMarkup verifies that no SQL appears in the report (R-6.4).
 // The provenance is prose, not queries.
 func checkSQLInMarkup(doc []byte) []string {
 	// Look for SELECT in <pre> or <code> tags (case-insensitive)
 	if regexp.MustCompile(`(?i)<(pre|code)[^>]*>[[:space:]]*SELECT\b`).Match(doc) {
-		return []string{"R-6.4/R-10.8: SQL appears in the report"}
+		return []string{"R-6.4: SQL appears in the report"}
 	}
 	return nil
 }
@@ -148,7 +149,7 @@ func checkElementCounts(doc []byte) []string {
 	// Count <style> elements
 	styleCount := bytes.Count(doc, []byte("<style"))
 	if styleCount != 1 {
-		violations = append(violations, "R-1.1/R-3.1: exactly one <style> element required, found "+string(rune('0'+styleCount)))
+		violations = append(violations, "R-1.1/R-3.1: exactly one <style> element required, found "+strconv.Itoa(styleCount))
 	}
 
 	// Count executable <script> elements
@@ -175,7 +176,7 @@ func checkElementCounts(doc []byte) []string {
 	}
 
 	if executableCount != 1 {
-		violations = append(violations, "R-1.1/R-3.1: exactly one <script> element required, found "+string(rune('0'+executableCount)))
+		violations = append(violations, "R-1.1/R-3.1: exactly one executable <script> element required, found "+strconv.Itoa(executableCount))
 	}
 
 	return violations
@@ -190,7 +191,6 @@ func isJavaScriptType(t string) bool {
 		"text/javascript",
 		"application/javascript",
 		"module",
-		"",
 	}
 	for _, jt := range jsTypes {
 		if t == jt {
@@ -200,34 +200,68 @@ func isJavaScriptType(t string) bool {
 	return false
 }
 
-// checkRawColour verifies no raw colour literals appear outside the :root token
-// block (R-1.1, R-4.1). Every emitter writes var(--token) or
-// rgb(var(--token-rgb) / a), so this check is absolute: if it fires, the code
-// is wrong.
+// checkRawColour verifies no raw colour literals appear in CSS contexts
+// (R-1.1, R-4.1). Every emitter writes var(--token) or rgb(var(--token-rgb) / a),
+// so this check is absolute: if it fires, the code is wrong.
 //
-// This check runs over stripped markup, so it sees only inline style attributes,
-// SVG presentation attributes and class names, not the vendored stylesheet.
+// This check runs over stripped markup and searches only where colours can
+// actually be used: inside style="..." attributes and SVG presentation attributes
+// (fill, stroke, stop-color, flood-color, lighting-color, color). Text content,
+// href values, and class names cannot carry colours and are not searched.
 func checkRawColour(doc []byte) []string {
-	// Look for hex colours: #fff, #ffffff, #ffffffff
-	// or rgb/rgba: rgb(1,2,3), rgba(1,2,3,0.4)
-	re := regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|rgba?\([0-9]`)
-	matches := re.FindAll(doc, -1)
-	if len(matches) > 0 {
-		examples := make([]string, 0, 3)
-		seen := make(map[string]bool)
-		for _, m := range matches {
-			s := string(m)
-			if !seen[s] {
-				examples = append(examples, s)
-				seen[s] = true
-				if len(examples) >= 3 {
-					break
-				}
+	var violations []string
+	seen := make(map[string]bool)
+
+	// Search in style="..." attributes
+	styleAttrRE := regexp.MustCompile(`style="([^"]*)"`)
+	styleMatches := styleAttrRE.FindAllSubmatch(doc, -1)
+	for _, m := range styleMatches {
+		if len(m) > 1 {
+			attrValue := m[1]
+			violations = append(violations, findColoursInCSS(attrValue, seen)...)
+		}
+	}
+
+	// Search in SVG presentation attributes
+	svgAttrs := []string{"fill", "stroke", "stop-color", "flood-color", "lighting-color", "color"}
+	for _, attr := range svgAttrs {
+		// Match attr="value" where value might contain a colour
+		attrRE := regexp.MustCompile(attr + `="([^"]*)"`)
+		attrMatches := attrRE.FindAllSubmatch(doc, -1)
+		for _, m := range attrMatches {
+			if len(m) > 1 {
+				attrValue := m[1]
+				violations = append(violations, findColoursInCSS(attrValue, seen)...)
 			}
 		}
-		return []string{"R-1.1/R-4.1: raw colour outside the token block: " + strings.Join(examples, ", ")}
+	}
+
+	if len(violations) > 0 {
+		examples := violations
+		if len(examples) > 3 {
+			examples = examples[:3]
+		}
+		return []string{"R-1.1/R-4.1: raw colour in CSS context: " + strings.Join(examples, ", ")}
 	}
 	return nil
+}
+
+// findColoursInCSS searches a CSS value for raw colour literals (hex or rgb/rgba)
+// and returns any found, deduplicated via the seen map.
+func findColoursInCSS(css []byte, seen map[string]bool) []string {
+	var colours []string
+	// Look for hex colours: #fff, #ffffff, #ffffffff
+	// or rgb/rgba: rgb(1,2,3), rgba(1,2,3,0.4)
+	re := regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|rgba?\([0-9][^)]*\)`)
+	matches := re.FindAll(css, -1)
+	for _, m := range matches {
+		s := string(m)
+		if !seen[s] {
+			colours = append(colours, s)
+			seen[s] = true
+		}
+	}
+	return colours
 }
 
 // checkAmber verifies that amber appears only in the banner (class="provenance")
