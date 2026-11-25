@@ -95,7 +95,8 @@ func Validate(r Report) error {
 	}
 
 	// Check all panels (scoped sections + shared sections).
-	allSections := r.Shared
+	// Copy r.Shared to avoid slice aliasing.
+	allSections := append([]Section{}, r.Shared...)
 	for _, panel := range r.Panels {
 		allSections = append(allSections, panel.Sections...)
 	}
@@ -114,11 +115,16 @@ func Validate(r Report) error {
 		}
 	}
 
-	// Check shared sections separately for empty IDs.
+	// Check shared sections for empty IDs and duplicates.
+	seen := make(map[string]bool)
 	for _, s := range r.Shared {
 		if s.ID == "" {
 			errs = append(errs, fmt.Errorf("shared section %q has empty ID", s.Title))
 		}
+		if seen[s.ID] {
+			errs = append(errs, fmt.Errorf("shared section has duplicate ID %q", s.ID))
+		}
+		seen[s.ID] = true
 	}
 
 	// Check all sections for map VMs (R-2.6).

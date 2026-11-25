@@ -59,11 +59,10 @@ func TestComparisonDirectionFollowsDelta(t *testing.T) {
 // under core/ may declare a type named Scope.
 func TestCoreStaysClean(t *testing.T) {
 	// Find all packages under core/
-	cmd := exec.Command("go", "list", "./core/...")
-	cmd.Dir = "/Users/aaronrhoney/Desktop/finops-tools"
+	cmd := exec.Command("go", "list", "github.com/openshift-online/finops-tools/core/...")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("go list ./core/...: %v\n%s", err, output)
+		t.Fatalf("go list core/...: %v\n%s", err, output)
 	}
 
 	corePackages := strings.Fields(string(output))
@@ -71,10 +70,11 @@ func TestCoreStaysClean(t *testing.T) {
 		t.Fatal("no packages found under core/")
 	}
 
-	// Check each core package's dependencies
+	// Check each core package's dependencies and type declarations.
+	// Track how many packages we actually checked to ensure the loop executes.
+	checked := 0
 	for _, pkg := range corePackages {
 		cmd := exec.Command("go", "list", "-deps", pkg)
-		cmd.Dir = "/Users/aaronrhoney/Desktop/finops-tools"
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Errorf("go list -deps %s: %v\n%s", pkg, err, output)
@@ -90,16 +90,22 @@ func TestCoreStaysClean(t *testing.T) {
 
 		// Check for Scope type declaration
 		cmd = exec.Command("go", "doc", "-short", pkg)
-		cmd.Dir = "/Users/aaronrhoney/Desktop/finops-tools"
 		output, err = cmd.CombinedOutput()
 		if err != nil {
-			// go doc can fail if package has no exported symbols; that's fine
+			t.Errorf("go doc -short %s: %v\n%s", pkg, err, output)
 			continue
 		}
 
 		if strings.Contains(string(output), "type Scope ") {
 			t.Errorf("R-2.2 violation: package %s declares a Scope type", pkg)
 		}
+
+		checked++
+	}
+
+	// Confirm the check actually ran for every package.
+	if checked != len(corePackages) {
+		t.Errorf("checked %d packages, expected %d", checked, len(corePackages))
 	}
 }
 
@@ -224,6 +230,44 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: true,
 			errText: "s-dup",
+		},
+		{
+			name: "duplicate section IDs in shared sections",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Shared: []Section{
+					{
+						ID:      "s-shared-dup",
+						Title:   "First Shared",
+						Partial: "section_kpis",
+						VM:      struct{}{},
+					},
+					{
+						ID:      "s-shared-dup",
+						Title:   "Second Shared",
+						Partial: "section_table",
+						VM:      struct{}{},
+					},
+				},
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-panel",
+								Title:   "Panel Section",
+								Partial: "section_kpis",
+								VM:      struct{}{},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-shared-dup",
 		},
 	}
 
