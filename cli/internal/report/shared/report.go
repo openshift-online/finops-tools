@@ -1,0 +1,132 @@
+package shared
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+)
+
+// Comparison carries a delta and its formatted representation. Direction is
+// derived from Delta alone, never passed separately, so the sign in Value
+// cannot fall out of step with Direction() (see modules.md "KPI row").
+type Comparison struct {
+	Delta float64 // the raw change; the single source of the sign
+	Value string  // formatted from Delta at construction, never set separately
+}
+
+// NewComparison creates a Comparison from a delta and a formatter.
+// The formatter is called once at construction; Value is never formatted again.
+func NewComparison(delta float64, f func(float64) string) Comparison {
+	return Comparison{Delta: delta, Value: f(delta)}
+}
+
+// Direction returns the sign of the delta: +1, -1, or 0.
+// It is a method so it cannot fall out of step with Delta.
+func (c Comparison) Direction() int {
+	switch {
+	case c.Delta > 0:
+		return 1
+	case c.Delta < 0:
+		return -1
+	}
+	return 0
+}
+
+// Scope identifies one panel in a scoped report (R-2.3).
+type Scope struct {
+	ID    string // "all", "prod", "stg", "int"
+	Label string // "All payers", "Production · payer-prod"
+}
+
+// MetaPair is one term-value pair in the report metadata block.
+type MetaPair struct {
+	Term  string
+	Value string
+}
+
+// Banner is a coloured run-level notice (provenance, warning).
+type Banner struct {
+	Label string
+	Text  string
+}
+
+// Section is one band of the report: a heading, an optional lede, and a
+// partial fed by a typed view model (R-2.2).
+type Section struct {
+	ID      string // stable anchor id, e.g. "s-account"
+	Title   string
+	Note    string // right-aligned header note; basis and ordering, never a count (R-8.1)
+	Lede    string
+	Partial string // "section_kpis" | "section_table" | "section_figure"
+	VM      any    // a concrete struct, never a map (R-2.6)
+}
+
+// Panel is one scope's worth of sections, materialised (R-2.3).
+// A report with no scope axis emits exactly one Panel with Scope{ID: "all"}
+// and the shell then omits the tab strip entirely (R-2.8).
+type Panel struct {
+	Scope    Scope
+	Sections []Section
+}
+
+// Report is the top-level view model for the HTML render layer.
+type Report struct {
+	Org        string     // "Cloud Financial Operations"
+	Title      string
+	Slug       string     // export filename stem, e.g. "costs" (R-7.11)
+	Month      string     // "2026-07", for export filenames (R-7.11)
+	Meta       []MetaPair
+	Provenance *Banner    // nil for a production run; omitted entirely, never empty
+	Shared     []Section  // sections that do not vary by scope (R-2.9)
+	Panels     []Panel
+	Footnotes  []string
+	SourceJSON string     // the core struct marshalled once, for the JSON export (R-7.3)
+}
+
+// Validate reports every structural violation it can see, as a joined error.
+// At this task it checks shape only; Task 4 adds the partial-name check once
+// a parsed template set exists, and Task 9 adds the figure and series checks.
+func Validate(r Report) error {
+	var errs []error
+
+	// A report must have at least one panel (R-2.8).
+	if len(r.Panels) == 0 {
+		errs = append(errs, errors.New("report has zero panels"))
+	}
+
+	// Check all panels (scoped sections + shared sections).
+	allSections := r.Shared
+	for _, panel := range r.Panels {
+		allSections = append(allSections, panel.Sections...)
+	}
+
+	// Track IDs within each panel to detect duplicates.
+	for pi, panel := range r.Panels {
+		seen := make(map[string]bool)
+		for _, s := range panel.Sections {
+			if s.ID == "" {
+				errs = append(errs, fmt.Errorf("panel %d section %q has empty ID", pi, s.Title))
+			}
+			if seen[s.ID] {
+				errs = append(errs, fmt.Errorf("panel %d has duplicate section ID %q", pi, s.ID))
+			}
+			seen[s.ID] = true
+		}
+	}
+
+	// Check shared sections separately for empty IDs.
+	for _, s := range r.Shared {
+		if s.ID == "" {
+			errs = append(errs, fmt.Errorf("shared section %q has empty ID", s.Title))
+		}
+	}
+
+	// Check all sections for map VMs (R-2.6).
+	for _, s := range allSections {
+		if s.VM != nil && reflect.ValueOf(s.VM).Kind() == reflect.Map {
+			errs = append(errs, fmt.Errorf("section %q VM is a map (R-2.6)", s.ID))
+		}
+	}
+
+	return errors.Join(errs...)
+}
