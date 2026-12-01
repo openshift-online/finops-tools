@@ -58,7 +58,7 @@ type Section struct {
 	Note    string // right-aligned header note; basis and ordering, never a count (R-8.1)
 	Lede    string
 	Partial string // "section_kpis" | "section_table" | "section_figure"
-	VM      any    // a concrete struct, never a map (R-2.6)
+	VM      any    // a concrete struct, never a map (R-2.6); nil if the section has no view model
 }
 
 // Panel is one scope's worth of sections, materialised (R-2.3).
@@ -127,10 +127,12 @@ func Validate(r Report) error {
 		seen[s.ID] = true
 	}
 
-	// Check all sections for map VMs (R-2.6).
+	// Check all sections for non-struct VMs (R-2.6). A nil VM is allowed
+	// (not every section has a view model), but a non-nil VM must be a
+	// concrete struct — never a map, scalar, slice, or pointer.
 	for _, s := range allSections {
-		if s.VM != nil && reflect.ValueOf(s.VM).Kind() == reflect.Map {
-			errs = append(errs, fmt.Errorf("section %q VM is a map (R-2.6)", s.ID))
+		if s.VM != nil && reflect.ValueOf(s.VM).Kind() != reflect.Struct {
+			errs = append(errs, fmt.Errorf("section %q VM must be a struct, got %s (R-2.6)", s.ID, reflect.ValueOf(s.VM).Kind()))
 		}
 	}
 

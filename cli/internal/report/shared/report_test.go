@@ -1,12 +1,29 @@
 package shared
 
 import (
+	"bytes"
 	"os/exec"
 	"strings"
 	"testing"
 
 	sfmt "github.com/openshift-online/finops-tools/cli/internal/report/shared/format"
 )
+
+// runGo executes a go command, returning its stdout only. stderr is kept
+// separate so that module-download noise ("go: downloading ...") never
+// contaminates the package list on a cold module cache, but it is still
+// included in diagnostics when the command fails.
+func runGo(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, stderr.String())
+	}
+	return stdout.String()
+}
 
 // TestComparisonDirectionFollowsDelta verifies that Direction() derives
 // its result from Delta alone, and that Value is formatted correctly.
@@ -59,13 +76,9 @@ func TestComparisonDirectionFollowsDelta(t *testing.T) {
 // under core/ may declare a type named Scope.
 func TestCoreStaysClean(t *testing.T) {
 	// Find all packages under core/
-	cmd := exec.Command("go", "list", "github.com/openshift-online/finops-tools/core/...")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list core/...: %v\n%s", err, output)
-	}
+	coreList := runGo(t, "go", "list", "github.com/openshift-online/finops-tools/core/...")
 
-	corePackages := strings.Fields(string(output))
+	corePackages := strings.Fields(coreList)
 	if len(corePackages) == 0 {
 		t.Fatal("no packages found under core/")
 	}
@@ -74,14 +87,9 @@ func TestCoreStaysClean(t *testing.T) {
 	// Track how many packages we actually checked to ensure the loop executes.
 	checked := 0
 	for _, pkg := range corePackages {
-		cmd := exec.Command("go", "list", "-deps", pkg)
-		output, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Errorf("go list -deps %s: %v\n%s", pkg, err, output)
-			continue
-		}
+		depsList := runGo(t, "go", "list", "-deps", pkg)
 
-		deps := strings.Fields(string(output))
+		deps := strings.Fields(depsList)
 		for _, dep := range deps {
 			if strings.Contains(dep, "github.com/openshift-online/finops-tools/cli/internal/report") {
 				t.Errorf("R-2.1 violation: package %s imports %s", pkg, dep)
@@ -89,14 +97,9 @@ func TestCoreStaysClean(t *testing.T) {
 		}
 
 		// Check for Scope type declaration
-		cmd = exec.Command("go", "doc", "-short", pkg)
-		output, err = cmd.CombinedOutput()
-		if err != nil {
-			t.Errorf("go doc -short %s: %v\n%s", pkg, err, output)
-			continue
-		}
+		docOut := runGo(t, "go", "doc", "-short", pkg)
 
-		if strings.Contains(string(output), "type Scope ") {
+		if strings.Contains(docOut, "type Scope ") {
 			t.Errorf("R-2.2 violation: package %s declares a Scope type", pkg)
 		}
 
@@ -157,6 +160,54 @@ func TestValidate(t *testing.T) {
 								Title:   "Bad Section",
 								Partial: "section_table",
 								VM:      map[string]any{"key": "value"},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-bad",
+		},
+		{
+			name: "VM is a scalar",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-bad",
+								Title:   "Bad Section",
+								Partial: "section_table",
+								VM:      42,
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-bad",
+		},
+		{
+			name: "VM is a struct pointer",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-bad",
+								Title:   "Bad Section",
+								Partial: "section_table",
+								VM:      &struct{ Label string }{Label: "ptr"},
 							},
 						},
 					},
