@@ -20,6 +20,8 @@ func TestFormatters(t *testing.T) {
 		{"SPct negative", SPct(-42.8, 1), "−42.8%"},
 		{"SPct rounds to zero", SPct(-0.04, 1), "0.0%"},
 		{"Pct negative uses U+2212", Pct(-2.7, 1), "−2.7%"},
+		{"Pct rounds half away from zero like SPct", Pct(2.25, 1), "2.3%"},
+		{"Pct rounds to zero, no minus", Pct(-0.01, 1), "0.0%"},
 		{"SCount zero wears no sign", SCount(0), "0"},
 		{"Count groups", Count(2596), "2,596"},
 		{"Signed leaves a date alone", Signed("2026-07-02"), "2026-07-02"},

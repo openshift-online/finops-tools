@@ -76,7 +76,8 @@ func USD(v float64) string { return "$" + group(whole(math.Abs(v))) }
 func SUSD(v float64) string { return sign(math.Round(v)) + USD(v) }
 
 func Pct(v float64, dp int) string {
-	return Signed(strconv.FormatFloat(v, 'f', dp, 64)) + "%"
+	r := roundTo(v, dp)
+	return Signed(strconv.FormatFloat(r, 'f', dp, 64)) + "%"
 }
 
 func SPct(v float64, dp int) string {
@@ -84,9 +85,15 @@ func SPct(v float64, dp int) string {
 	return sign(r) + strconv.FormatFloat(math.Abs(r), 'f', dp, 64) + "%"
 }
 
+// roundTo rounds away from zero at the midpoint (math.Round) and normalizes
+// negative zero, so -0.01 at 1dp prints "0.0%" rather than "−0.0%".
 func roundTo(v float64, dp int) float64 {
 	p := math.Pow(10, float64(dp))
-	return math.Round(v*p) / p
+	r := math.Round(v*p) / p
+	if r == 0 {
+		return 0
+	}
+	return r
 }
 
 func Count(v float64) string { return group(whole(math.Abs(v))) }
