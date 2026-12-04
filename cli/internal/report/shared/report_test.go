@@ -1,0 +1,341 @@
+package shared
+
+import (
+	"bytes"
+	"os/exec"
+	"strings"
+	"testing"
+
+	sfmt "github.com/openshift-online/finops-tools/cli/internal/report/shared/format"
+)
+
+// runGo executes a go command, returning its stdout only. stderr is kept
+// separate so that module-download noise ("go: downloading ...") never
+// contaminates the package list on a cold module cache, but it is still
+// included in diagnostics when the command fails.
+func runGo(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(name, args...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, stderr.String())
+	}
+	return stdout.String()
+}
+
+// TestComparisonDirectionFollowsDelta verifies that Direction() derives
+// its result from Delta alone, and that Value is formatted correctly.
+func TestComparisonDirectionFollowsDelta(t *testing.T) {
+	tests := []struct {
+		name      string
+		delta     float64
+		formatter func(float64) string
+		wantValue string
+		wantDir   int
+	}{
+		{
+			name:      "negative delta",
+			delta:     -1670,
+			formatter: sfmt.SUSD,
+			wantValue: "−$1,670",
+			wantDir:   -1,
+		},
+		{
+			name:      "zero delta",
+			delta:     0,
+			formatter: sfmt.SUSD,
+			wantValue: "$0",
+			wantDir:   0,
+		},
+		{
+			name:      "positive delta",
+			delta:     250.50,
+			formatter: sfmt.SUSD,
+			wantValue: "+$251",
+			wantDir:   +1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := NewComparison(tt.delta, tt.formatter)
+			if c.Value != tt.wantValue {
+				t.Errorf("NewComparison(%v, formatter).Value = %q; want %q", tt.delta, c.Value, tt.wantValue)
+			}
+			if dir := c.Direction(); dir != tt.wantDir {
+				t.Errorf("NewComparison(%v, formatter).Direction() = %d; want %d", tt.delta, dir, tt.wantDir)
+			}
+		})
+	}
+}
+
+// TestCoreStaysClean verifies the import-graph constraints (R-2.1, R-2.2):
+// no package under core/ may import cli/internal/report, and no package
+// under core/ may declare a type named Scope.
+func TestCoreStaysClean(t *testing.T) {
+	// Find all packages under core/
+	coreList := runGo(t, "go", "list", "github.com/openshift-online/finops-tools/core/...")
+
+	corePackages := strings.Fields(coreList)
+	if len(corePackages) == 0 {
+		t.Fatal("no packages found under core/")
+	}
+
+	// Check each core package's dependencies and type declarations.
+	// Track how many packages we actually checked to ensure the loop executes.
+	checked := 0
+	for _, pkg := range corePackages {
+		depsList := runGo(t, "go", "list", "-deps", pkg)
+
+		deps := strings.Fields(depsList)
+		for _, dep := range deps {
+			if strings.Contains(dep, "github.com/openshift-online/finops-tools/cli/internal/report") {
+				t.Errorf("R-2.1 violation: package %s imports %s", pkg, dep)
+			}
+		}
+
+		// Check for Scope type declaration
+		docOut := runGo(t, "go", "doc", "-short", pkg)
+
+		if strings.Contains(docOut, "type Scope ") {
+			t.Errorf("R-2.2 violation: package %s declares a Scope type", pkg)
+		}
+
+		checked++
+	}
+
+	// Confirm the check actually ran for every package.
+	if checked != len(corePackages) {
+		t.Errorf("checked %d packages, expected %d", checked, len(corePackages))
+	}
+}
+
+// TestValidate verifies the shape checks that can be done without a template set.
+// Partial-name validation is Task 4's responsibility.
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		report  Report
+		wantErr bool
+		errText string
+	}{
+		{
+			name: "well-formed single-panel report",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-summary",
+								Title:   "Summary",
+								Partial: "section_kpis",
+								VM:      struct{ Label string }{Label: "test"},
+							},
+						},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "VM is a map",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-bad",
+								Title:   "Bad Section",
+								Partial: "section_table",
+								VM:      map[string]any{"key": "value"},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-bad",
+		},
+		{
+			name: "VM is a scalar",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-bad",
+								Title:   "Bad Section",
+								Partial: "section_table",
+								VM:      42,
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-bad",
+		},
+		{
+			name: "VM is a struct pointer",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-bad",
+								Title:   "Bad Section",
+								Partial: "section_table",
+								VM:      &struct{ Label string }{Label: "ptr"},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-bad",
+		},
+		{
+			name: "empty section ID",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "",
+								Title:   "No ID",
+								Partial: "section_kpis",
+								VM:      struct{}{},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "empty ID",
+		},
+		{
+			name: "zero panels",
+			report: Report{
+				Org:    "Cloud Financial Operations",
+				Title:  "Test Report",
+				Slug:   "test",
+				Month:  "2026-11",
+				Panels: []Panel{},
+			},
+			wantErr: true,
+			errText: "zero panels",
+		},
+		{
+			name: "duplicate section IDs within panel",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-dup",
+								Title:   "First",
+								Partial: "section_kpis",
+								VM:      struct{}{},
+							},
+							{
+								ID:      "s-dup",
+								Title:   "Second",
+								Partial: "section_table",
+								VM:      struct{}{},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-dup",
+		},
+		{
+			name: "duplicate section IDs in shared sections",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Shared: []Section{
+					{
+						ID:      "s-shared-dup",
+						Title:   "First Shared",
+						Partial: "section_kpis",
+						VM:      struct{}{},
+					},
+					{
+						ID:      "s-shared-dup",
+						Title:   "Second Shared",
+						Partial: "section_table",
+						VM:      struct{}{},
+					},
+				},
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:      "s-panel",
+								Title:   "Panel Section",
+								Partial: "section_kpis",
+								VM:      struct{}{},
+							},
+						},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "s-shared-dup",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := Validate(tt.report)
+			if tt.wantErr {
+				if err == nil {
+					t.Errorf("Validate() = nil; want error containing %q", tt.errText)
+				} else if !strings.Contains(err.Error(), tt.errText) {
+					t.Errorf("Validate() error = %q; want it to contain %q", err.Error(), tt.errText)
+				}
+			} else {
+				if err != nil {
+					t.Errorf("Validate() = %v; want nil", err)
+				}
+			}
+		})
+	}
+}
