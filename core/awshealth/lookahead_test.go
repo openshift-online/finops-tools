@@ -94,7 +94,7 @@ func TestUpcomingLookaheadBoundsStartTimesBeforeCollectingFindings(t *testing.T)
 			var arns []string
 			for _, event := range result.Events {
 				arns = append(arns, event.ARN)
-				if event.Accounts[0].OwnerEmail != "jdoe@redhat.com" || len(event.Accounts[0].Resources) != 1 {
+				if event.Accounts[0].OwnerEmail != "jdoe" || len(event.Accounts[0].Resources) != 1 {
 					t.Fatal(event)
 				}
 			}

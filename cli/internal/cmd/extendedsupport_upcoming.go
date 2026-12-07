@@ -54,11 +54,15 @@ by AWS Health service code (for example rds or rds,eks,lambda); opensearch maps 
 All reported resource statuses are retained by default. --hide-resolved removes
 RESOLVED resources and accounts/events containing only resolved resources. Missing
 statuses, empty lookups, public events, and incomplete results remain visible.
---owner resolves each affected account's Organizations owner tag and replaces the
-resource status column with its owner email. Usernames default to @redhat.com.
+--owner retrieves each affected account's OPERATIONS alternate contact email and
+replaces the resource status column with that address. If no operations contact
+is configured, it uses the Organizations owner tag and marks the fallback with a
+small note. The fallback displays the owner tag value without adding an email domain.
 Owner mode hides resolved content unless --hide-resolved=false is explicitly set.
-It uses payer credentials and additionally requires organizations:ListTagsForResource;
-no member-account roles are assumed. Missing owners and lookup failures remain visible.
+It uses payer credentials and requires account:GetAlternateContact plus Account
+Management trusted access for member accounts. Fallback needs organizations:ListTagsForResource.
+No member-account roles are assumed. Access errors do not trigger fallback and
+remain visible as warnings, along with missing owners and other lookup failures.
 Output formats: pretty-print (default), JSON, CSV. Use --output to save a report.
 
 Health requests, including retries, share a minimum interval of 100ms per
@@ -94,7 +98,7 @@ No billing queries or member resource scans are performed.`,
 	cmd.Flags().StringVar(&f.services, "services", "", "Alias for --service")
 	cmd.Flags().StringVar(&f.regions, "regions", "", "Limit events to comma-separated AWS regions, including global (default: all event regions)")
 	cmd.Flags().BoolVar(&f.hideResolved, "hide-resolved", false, "Hide RESOLVED resources and accounts/events containing only resolved resources (default: true with --owner)")
-	cmd.Flags().BoolVar(&f.owner, "owner", false, "Look up account owners using Organizations tags and show owner emails instead of resource statuses")
+	cmd.Flags().BoolVar(&f.owner, "owner", false, "Show operations contact emails instead of resource statuses; fall back to account owner tags when no contact is configured")
 	cmd.Flags().IntVar(&f.lookaheadDays, "lookahead-days", 0, "Only include events starting within the next N days, inclusive (positive integer; default: all future events)")
 	bindSkipRegionsFlag(cmd, &f.skipRegions)
 	cmd.Flags().Lookup("skip-regions").Usage = "Exclude event regions, including global (comma-separated or repeatable; overrides --regions)"

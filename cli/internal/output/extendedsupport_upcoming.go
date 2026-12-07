@@ -31,7 +31,7 @@ func writeUpcomingLifecycleCSV(w io.Writer, result awshealth.Result) error {
 	header := []string{"row_type", "payer_account_id", "event_arn", "event_type_code", "service", "region", "start_time", "end_time", "event_status", "description", "account_id", "resource_id", "entity_arn", "resource_status", "last_updated_time", "complete", "accounts_complete", "resources_complete", "warning"}
 	if result.OwnersIncluded {
 		header[13] = "owner_email"
-		header = append(header, "owner_error")
+		header = append(header, "owner_error", "owner_note")
 	}
 	if err := cw.Write(header); err != nil {
 		return err
@@ -50,9 +50,10 @@ func writeUpcomingLifecycleCSV(w io.Writer, result awshealth.Result) error {
 		}
 		if result.OwnersIncluded {
 			row[13] = ""
-			row = append(row, "")
+			row = append(row, "", "")
 			if account != nil {
 				row[13], row[19] = account.OwnerEmail, account.OwnerError
+				row[20] = account.OwnerNote
 			}
 		}
 		for i := range row {

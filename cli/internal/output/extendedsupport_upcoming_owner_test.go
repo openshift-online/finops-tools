@@ -84,18 +84,52 @@ func TestUpcomingOwnerOutputSanitizesOwnerFields(t *testing.T) {
 	result := upcomingFixture()
 	result.OwnersIncluded = true
 	result.Events[0].Accounts[0].OwnerEmail = "\x1b[31mjdoe@redhat.com\x1b[0m"
+	result.Events[0].Accounts[0].OwnerNote = "\x1b[31mOwner tag fallback\x1b[0m"
 	var buf bytes.Buffer
 	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil || strings.Contains(buf.String(), "\x1b") {
 		t.Fatal(buf.String(), err)
 	}
 	result.Events[0].Accounts[0].OwnerEmail = "=formula"
 	result.Events[0].Accounts[0].OwnerError = "=error"
+	result.Events[0].Accounts[0].OwnerNote = "=note"
 	buf.Reset()
 	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := csv.NewReader(&buf).ReadAll()
-	if err != nil || rows[1][13] != "'=formula" || rows[1][19] != "'=error" {
+	if err != nil || rows[1][13] != "'=formula" || rows[1][19] != "'=error" || rows[1][20] != "'=note" {
 		t.Fatal(rows, err)
+	}
+}
+
+func TestUpcomingOwnerFallbackNote(t *testing.T) {
+	const note = "No operations contact; using account owner tag."
+	result := upcomingFixture()
+	result.OwnersIncluded = true
+	result.Events[0].Accounts[0].OwnerEmail = "jdoe"
+	result.Events[0].Accounts[0].OwnerNote = note
+	// A repeated account should have a marker on each row and one shared footnote.
+	result.Events[0].Accounts = append(result.Events[0].Accounts, result.Events[0].Accounts[0])
+	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
+		var buf bytes.Buffer
+		if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+			t.Fatal(err)
+		}
+		switch format {
+		case FormatPrettyPrint:
+			if strings.Count(buf.String(), note) != 1 || strings.Count(buf.String(), "jdoe *") != 2 || strings.Contains(buf.String(), "@redhat.com") {
+				t.Fatal(buf.String())
+			}
+		case FormatJSON:
+			var decoded awshealth.Result
+			if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil || decoded.Events[0].Accounts[0].OwnerNote != note || decoded.Events[0].Accounts[0].OwnerEmail != "jdoe" {
+				t.Fatal(decoded, err)
+			}
+		case FormatCSV:
+			rows, err := csv.NewReader(&buf).ReadAll()
+			if err != nil || rows[0][20] != "owner_note" || rows[1][20] != note || rows[1][13] != "jdoe" {
+				t.Fatal(rows, err)
+			}
+		}
 	}
 }

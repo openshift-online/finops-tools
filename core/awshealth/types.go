@@ -41,11 +41,13 @@ type Query struct {
 	Regions         []string // Health event regions, including "global" when requested.
 	SkipRegions     []string
 	HideResolved    bool // Hide RESOLVED resources and accounts/events containing only resolved resources.
-	IncludeOwners   bool // Resolve Organizations owner tags using each event's payer credentials.
+	IncludeOwners   bool // Resolve operations contacts, falling back to owner tags, with payer credentials.
 	Workers         int
 	RequestInterval time.Duration // Zero uses DefaultRequestInterval; negative values are invalid.
-	newClient       func(aws.Config) *Client
-	listTags        func(context.Context, aws.Config, string) ([]coreaccount.Tag, error)
+
+	newClient                 func(aws.Config) *Client
+	listTags                  func(context.Context, aws.Config, string) ([]coreaccount.Tag, error)
+	getOperationsContactEmail func(context.Context, aws.Config, string) (string, error)
 }
 
 // Event retains the Health event ARN separately from affected resource identifiers.
@@ -72,8 +74,10 @@ type EventDetails struct {
 type AffectedAccount struct {
 	AccountID string `json:"account_id"`
 	EventDetails
+	// OwnerEmail contains an operations contact email or the unmodified owner tag fallback.
 	OwnerEmail        string     `json:"owner_email,omitempty"`
 	OwnerError        string     `json:"owner_error,omitempty"`
+	OwnerNote         string     `json:"owner_note,omitempty"`
 	ResourcesComplete bool       `json:"resources_complete"`
 	Resources         []Resource `json:"resources"`
 }

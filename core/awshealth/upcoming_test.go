@@ -74,7 +74,11 @@ func testEvent(arn, code, service string, days int) ht.OrganizationEvent {
 
 func testQuery(api fakeAPI) Query {
 	return Query{Targets: []Target{{AccountID: "123456789012"}}, Now: testNow, Workers: 1,
-		newClient: func(aws.Config) *Client { return NewClientWithAPI(api) }}
+		newClient: func(aws.Config) *Client { return NewClientWithAPI(api) },
+		getOperationsContactEmail: func(context.Context, aws.Config, string) (string, error) {
+			return "", coreaccount.ErrOperationsContactNotFound
+		},
+	}
 }
 
 func TestUpcomingRequiresExtendedSupportInDescription(t *testing.T) {

@@ -33,7 +33,8 @@ func NormalizeServices(services []string) []string {
 // member-role assumption or billing queries. Failure to list a payer's events
 // fails the request. Individual lookup failures produce structured warnings and
 // Complete=false; an event requires a matching description to be included.
-// IncludeOwners resolves account owner tags after filtering with payer credentials.
+// IncludeOwners resolves operations contacts after filtering with payer credentials,
+// falling back to account owner tags when no operations contact is configured.
 func FetchUpcoming(ctx context.Context, q Query) (Result, error) {
 	if q.LookaheadDays < 0 {
 		return Result{}, fmt.Errorf("lookahead days must not be negative")

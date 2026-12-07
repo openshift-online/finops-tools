@@ -791,6 +791,7 @@ Find AWS resources running versions in **AWS Extended Support**, with recent cha
 ```bash
 finops extended-support list --account-alias rh-control
 finops extended-support list --payer rh-control
+finops extended-support list --payer rh-control --owner
 finops extended-support list --payer rh-control --billing-lookback-days 7
 finops extended-support list --payer rh-control --full-scan
 finops extended-support list --payer rh-control --services rds --format json
@@ -800,6 +801,22 @@ finops extended-support list --payer rh-control --services opensearch --format j
 finops extended-support list --payer rh-control --services rds,eks
 finops extended-support list --payer rh-control --regions us-east-1,us-west-2
 ```
+
+Add `--owner` to show each selected account's operations contact alongside accounts,
+resources, and charges. It reuses the same `GetOperationsContactEmail` lookup and
+fallback resolver as `upcoming --owner`: when no operations contact is configured,
+the raw Organizations `owner` tag is shown without an added email domain, with an
+asterisk and the note "No operations contact; using account owner tag."
+Each selected account is looked up once after scan retries and cost collection,
+including accounts with no findings or failed scans. Payer/direct-account credentials
+are loaded once per source; contact lookup adds no member-role assumptions and uses
+at most five workers, also bounded by `--workers`. The caller needs
+`account:GetAlternateContact`, Account Management trusted access for central member
+lookup, and `organizations:ListTagsForResource` for fallback. Contact or credential
+failures retain resources and charges, display `Unknown`, and produce warnings.
+JSON adds `summary.owners_included` and `summary.account_owners`, keyed by account ID,
+with `owner_email`, `owner_error`, and `owner_note`. CSV remains resource inventory
+and adds these three owner columns. Without `--owner`, no contact lookup is performed.
 
 With `--payer` alone, the command first narrows the active member list using the payer's Cost Explorer data. It paginates `GetDimensionValues` for `USAGE_TYPE`, keeps values containing `extendedsupport` without regard to case, then uses those exact values in `GetCostAndUsage` filters grouped by `LINKED_ACCOUNT` and `USAGE_TYPE`. Values are combined in batches with OR semantics, reducing requests compared with querying each usage type separately. Accounts are retained regardless of whether their reported cost is positive, zero, or negative. Only matching active members proceed to role assumption and resource discovery. Explicit account, OU, and tag selections scan all their selected accounts without this billing filter.
 
@@ -887,6 +904,7 @@ Each run shares validated payer configuration and an STS client across the payer
 | `--account-id` / `--account-alias` / `--ou` / `--tag` / `--payer` | Same selector forms as `finops account get-cost`; `--ou`/`--payer` are ACTIVE members only. `--payer` alone additionally applies the Cost Explorer candidate filter |
 | `--full-scan` | With `--payer` alone, bypass Cost Explorer and scan every active member |
 | `--billing-lookback-days` | UTC calendar days including today used for payer-wide billing selection (default: `30`; minimum: `1`) |
+| `--owner` | Show operations contacts, with raw account owner-tag fallback and a note when no operations contact is configured |
 | `--role` | Linked-account IAM role name. Overrides the alias's stored role when set; otherwise the alias role, then `defaults.aws.linked_role` |
 | `--format` | `pretty-print` (default), `json`, or `csv` |
 | `--output` / `-o` | Write output to a file instead of stdout |
@@ -989,20 +1007,34 @@ A resource identifier can be an ID, ARN, or another service-specific
 entity value. The **Health entity ARN** is stored separately from the resource ID/ARN.
 AWS Health updates can lag behind remediation or resource deletion.
 
-Use `--owner` to look up the owner of each affected account by its account ID,
-using the account's AWS Organizations `owner` tag. It uses the same owner-email
-resolution as `account details`: usernames receive `@redhat.com`, and full email
-addresses are validated and normalized to lowercase. Each payer/account pair is
-looked up once per run, after resolved content has been filtered, with at most five
-concurrent tag lookups (also bounded by `--workers`). Payer credentials need
-`organizations:ListTagsForResource`; no member-account roles are assumed.
+Use `--owner` to retrieve each affected account's **operations alternate contact
+email** with AWS Account Management `GetAlternateContact` (`OPERATIONS`). If no
+operations contact email is configured, it falls back to the account's AWS
+Organizations `owner` tag. The fallback displays the tag value directly, preserving
+case and names or team labels, with surrounding whitespace removed. It does not
+append `@redhat.com` or interpret the tag as an email address. Operations contact
+emails are validated and normalized to lowercase.
+Each payer/account pair is looked up once per run, after resolved content has been
+filtered, with at most five concurrent contact lookups (also bounded by `--workers`).
+No member-account roles are assumed. Looking up the payer's own contact omits the
+`AccountId` parameter, as required by AWS Account Management.
+
+The caller needs `account:GetAlternateContact`. Central member-account lookup also
+requires AWS Organizations all features and trusted access for AWS Account Management,
+using management-account or Account Management delegated-administrator credentials.
+The fallback additionally requires `organizations:ListTagsForResource`. Missing
+operations contacts trigger fallback; permission errors, invalid contact emails,
+and other API failures remain visible as warnings and do not trigger fallback.
 
 Owner mode hides resolved content by default. Pass `--owner --hide-resolved=false`
 to include resolved resources. Event details, account IDs, and resource IDs remain
-in the report. Pretty-print replaces the resource `STATUS` column with `OWNER`;
-CSV replaces `resource_status` with `owner_email` and adds `owner_error`. JSON adds
-`owners_included: true` and per-account `owner_email`/`owner_error` fields while
-retaining resource status. Missing, empty, or invalid owner tags and tag lookup
+in the report. Pretty-print replaces the resource `STATUS` column with `OWNER`.
+Fallback values have an asterisk and a short note: "No operations contact; using
+account owner tag." CSV replaces `resource_status` with `owner_email` and adds
+`owner_error` and `owner_note`. JSON adds `owners_included: true` and per-account
+`owner_email`/`owner_error`/`owner_note` fields while retaining resource status.
+For fallback accounts, `owner_email` contains the owner tag value directly.
+Contact lookup failures, missing or empty fallback owner tags, and tag lookup
 failures preserve the affected accounts and resources, show `Unknown` in the
 pretty owner column, set `complete: false`, and produce `account_owner` warnings.
 Public events without affected accounts remain visible and require no owner lookup.

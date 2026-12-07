@@ -25,7 +25,7 @@ func pendingOwnerAPI() fakeAPI {
 	}}
 }
 
-func TestUpcomingOwnersUseOrganizationsAccountTags(t *testing.T) {
+func TestUpcomingOwnersFallBackToOrganizationsAccountTags(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -57,7 +57,7 @@ func TestUpcomingOwnersUseOrganizationsAccountTags(t *testing.T) {
 		t.Fatal(result, calls.Load(), err)
 	}
 	account := result.Events[0].Accounts[0]
-	if account.OwnerEmail != "jdoe@redhat.com" || account.OwnerError != "" || account.Resources[0].Status != "PENDING" {
+	if account.OwnerEmail != "Jane Doe <JDOE@REDHAT.COM>" || account.OwnerError != "" || account.OwnerNote != "No operations contact; using account owner tag." || account.Resources[0].Status != "PENDING" {
 		t.Fatal(account)
 	}
 }
@@ -77,12 +77,16 @@ func TestUpcomingOwnersDeduplicateAccountsPerPayer(t *testing.T) {
 		{AccountID: "987654321098", AWSConfig: aws.Config{Region: "payer-b"}},
 	}
 	calls := make(map[string]int)
-	q.listTags = func(_ context.Context, cfg aws.Config, id string) ([]coreaccount.Tag, error) {
+	q.getOperationsContactEmail = func(_ context.Context, cfg aws.Config, id string) (string, error) {
 		if id != testAccount {
 			t.Fatalf("owner lookup for unexpected account %s", id)
 		}
 		calls[cfg.Region]++
-		return []coreaccount.Tag{{Key: "OWNER", Value: cfg.Region}}, nil
+		return cfg.Region + "@redhat.com", nil
+	}
+	q.listTags = func(context.Context, aws.Config, string) ([]coreaccount.Tag, error) {
+		t.Fatal("operations contacts triggered owner-tag lookups")
+		return nil, nil
 	}
 	result, err := FetchUpcoming(context.Background(), q)
 	if err != nil || !result.Complete || len(result.Events) != 4 || calls["payer-a"] != 1 || calls["payer-b"] != 1 || len(calls) != 2 {
@@ -131,7 +135,7 @@ func TestUpcomingOwnersLookupOnlyAccountsRemainingAfterFiltering(t *testing.T) {
 			if calls != 0 || len(result.Events) != 0 {
 				t.Fatal(result, calls)
 			}
-		} else if calls != 1 || len(result.Events) != 1 || len(result.Events[0].Accounts) != 1 || result.Events[0].Accounts[0].OwnerEmail != "jdoe@redhat.com" {
+		} else if calls != 1 || len(result.Events) != 1 || len(result.Events[0].Accounts) != 1 || result.Events[0].Accounts[0].OwnerEmail != "jdoe" {
 			t.Fatal(result, calls)
 		}
 	}
@@ -144,7 +148,7 @@ func TestUpcomingOwnerFailuresKeepFindingsAndOtherOwners(t *testing.T) {
 	}{
 		{name: "missing", message: "owner tag missing"},
 		{name: "empty", message: "owner tag empty"},
-		{name: "invalid", value: "not a mailbox@", message: "owner email invalid"},
+		{name: "whitespace only", value: "   ", message: "owner tag empty"},
 		{name: "access denied", message: "list account tags: denied", lookupErr: errors.New("denied")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -168,7 +172,7 @@ func TestUpcomingOwnerFailuresKeepFindingsAndOtherOwners(t *testing.T) {
 				t.Fatal(result, err)
 			}
 			failed, healthy := result.Events[0].Accounts[0], result.Events[0].Accounts[1]
-			if failed.OwnerEmail != "" || !strings.Contains(failed.OwnerError, tc.message) || len(failed.Resources) != 1 || healthy.OwnerEmail != "jdoe@redhat.com" {
+			if failed.OwnerEmail != "" || !strings.Contains(failed.OwnerError, tc.message) || len(failed.Resources) != 1 || healthy.OwnerEmail != "jdoe" {
 				t.Fatal(failed, healthy)
 			}
 			warning := result.Warnings[0]
@@ -179,8 +183,32 @@ func TestUpcomingOwnerFailuresKeepFindingsAndOtherOwners(t *testing.T) {
 	}
 }
 
+func TestUpcomingOwnerFallbackPreservesTagValue(t *testing.T) {
+	for _, value := range []string{"jdoe", "Platform Team", "OWNER@EXAMPLE.COM", "not a mailbox@"} {
+		t.Run(value, func(t *testing.T) {
+			q := testQuery(pendingOwnerAPI())
+			q.IncludeOwners = true
+			q.listTags = func(context.Context, aws.Config, string) ([]coreaccount.Tag, error) {
+				return []coreaccount.Tag{{Key: " OwNeR ", Value: " " + value + " "}}, nil
+			}
+			result, err := FetchUpcoming(context.Background(), q)
+			if err != nil || !result.Complete || len(result.Events) != 1 || len(result.Warnings) != 0 {
+				t.Fatal(result, err)
+			}
+			account := result.Events[0].Accounts[0]
+			if account.OwnerEmail != value || account.OwnerError != "" || account.OwnerNote != "No operations contact; using account owner tag." {
+				t.Fatal(account)
+			}
+		})
+	}
+}
+
 func TestUpcomingOwnerLookupIsOptionalAndCancellationAborts(t *testing.T) {
 	q := testQuery(pendingOwnerAPI())
+	q.getOperationsContactEmail = func(context.Context, aws.Config, string) (string, error) {
+		t.Fatal("operations lookup without IncludeOwners")
+		return "", nil
+	}
 	q.listTags = func(context.Context, aws.Config, string) ([]coreaccount.Tag, error) {
 		t.Fatal("owner lookup without IncludeOwners")
 		return nil, nil
@@ -191,9 +219,123 @@ func TestUpcomingOwnerLookupIsOptionalAndCancellationAborts(t *testing.T) {
 	}
 	q.IncludeOwners = true
 	for _, abort := range []error{context.Canceled, context.DeadlineExceeded} {
+		q.getOperationsContactEmail = func(context.Context, aws.Config, string) (string, error) { return "", abort }
+		if _, err := FetchUpcoming(context.Background(), q); !errors.Is(err, abort) {
+			t.Fatalf("got %v, want %v", err, abort)
+		}
+		q.getOperationsContactEmail = func(context.Context, aws.Config, string) (string, error) {
+			return "", coreaccount.ErrOperationsContactNotFound
+		}
 		q.listTags = func(context.Context, aws.Config, string) ([]coreaccount.Tag, error) { return nil, abort }
 		if _, err := FetchUpcoming(context.Background(), q); !errors.Is(err, abort) {
 			t.Fatalf("got %v, want %v", err, abort)
+		}
+	}
+}
+
+func TestUpcomingOwnersPreferOperationsContact(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var input struct{ AccountId, AlternateContactType string }
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.AccountId != testAccount || input.AlternateContactType != "OPERATIONS" || r.URL.Path != "/getAlternateContact" || !strings.Contains(r.Header.Get("Authorization"), "payer-access-key/") {
+			t.Errorf("unexpected contact request: %s %+v, %v", r.URL, input, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"AlternateContact":{"EmailAddress":"Ops-Team@EXAMPLE.COM"}}`)
+	}))
+	defer server.Close()
+	api := pendingOwnerAPI()
+	api.events = func(*health.DescribeEventsForOrganizationInput) (*health.DescribeEventsForOrganizationOutput, error) {
+		return &health.DescribeEventsForOrganizationOutput{Events: []ht.OrganizationEvent{
+			testEvent("first", "AWS_RDS_PLANNED_LIFECYCLE_EVENT", "RDS", 1),
+			testEvent("second", "AWS_RDS_PLANNED_LIFECYCLE_EVENT", "RDS", 2),
+		}}, nil
+	}
+	q := testQuery(api)
+	q.IncludeOwners, q.getOperationsContactEmail = true, nil
+	q.Targets[0].AWSConfig = aws.Config{
+		Region: "us-west-2", BaseEndpoint: aws.String(server.URL),
+		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{AccessKeyID: "payer-access-key", SecretAccessKey: "test-secret"}, nil
+		}),
+	}
+	q.listTags = func(context.Context, aws.Config, string) ([]coreaccount.Tag, error) {
+		t.Fatal("operations contact triggered owner-tag lookup")
+		return nil, nil
+	}
+	result, err := FetchUpcoming(context.Background(), q)
+	if err != nil || !result.Complete || len(result.Events) != 2 || calls.Load() != 1 {
+		t.Fatal(result, calls.Load(), err)
+	}
+	for _, event := range result.Events {
+		account := event.Accounts[0]
+		if account.OwnerEmail != "ops-team@example.com" || account.OwnerError != "" || account.OwnerNote != "" {
+			t.Fatal(account)
+		}
+	}
+}
+
+func TestUpcomingOperationsContactErrorsDoNotFallBack(t *testing.T) {
+	api := pendingOwnerAPI()
+	api.accounts = func(*health.DescribeAffectedAccountsForOrganizationInput) (*health.DescribeAffectedAccountsForOrganizationOutput, error) {
+		return &health.DescribeAffectedAccountsForOrganizationOutput{AffectedAccounts: []string{testAccount, "222222222222"}}, nil
+	}
+	q := testQuery(api)
+	q.IncludeOwners = true
+	q.getOperationsContactEmail = func(_ context.Context, _ aws.Config, id string) (string, error) {
+		if id == testAccount {
+			return "", errors.New("GetAlternateContact: access denied")
+		}
+		return "ops@example.com", nil
+	}
+	q.listTags = func(context.Context, aws.Config, string) ([]coreaccount.Tag, error) {
+		t.Fatal("access error triggered owner-tag fallback")
+		return nil, nil
+	}
+	result, err := FetchUpcoming(context.Background(), q)
+	if err != nil || result.Complete || len(result.Events) != 1 || len(result.Warnings) != 1 || result.Warnings[0].Operation != "account_owner" {
+		t.Fatal(result, err)
+	}
+	failed, healthy := result.Events[0].Accounts[0], result.Events[0].Accounts[1]
+	if failed.OwnerEmail != "" || failed.OwnerNote != "" || !strings.Contains(failed.OwnerError, "access denied") || len(failed.Resources) != 1 || healthy.OwnerEmail != "ops@example.com" {
+		t.Fatal(failed, healthy)
+	}
+}
+
+func TestUpcomingPayerContactOmitsAccountID(t *testing.T) {
+	const payerID = "123456789012"
+	for _, missing := range []bool{false, true} {
+		api := pendingOwnerAPI()
+		api.accounts = func(*health.DescribeAffectedAccountsForOrganizationInput) (*health.DescribeAffectedAccountsForOrganizationOutput, error) {
+			return &health.DescribeAffectedAccountsForOrganizationOutput{AffectedAccounts: []string{payerID}}, nil
+		}
+		q := testQuery(api)
+		q.IncludeOwners = true
+		q.Targets[0].AWSConfig.Region = "payer-config"
+		q.getOperationsContactEmail = func(_ context.Context, cfg aws.Config, id string) (string, error) {
+			if id != "" || cfg.Region != "payer-config" {
+				t.Fatalf("own contact query used account=%q config=%q", id, cfg.Region)
+			}
+			if missing {
+				return "", coreaccount.ErrOperationsContactNotFound
+			}
+			return "ops@example.com", nil
+		}
+		tagCalls := 0
+		q.listTags = func(_ context.Context, _ aws.Config, id string) ([]coreaccount.Tag, error) {
+			tagCalls++
+			if !missing || id != payerID {
+				t.Fatalf("unexpected owner-tag query for %q", id)
+			}
+			return []coreaccount.Tag{{Key: "owner", Value: "ops@example.com"}}, nil
+		}
+		result, err := FetchUpcoming(context.Background(), q)
+		if err != nil || !result.Complete || len(result.Events) != 1 || result.Events[0].Accounts[0].OwnerEmail != "ops@example.com" {
+			t.Fatal(result, err)
+		}
+		if missing && (tagCalls != 1 || result.Events[0].Accounts[0].OwnerNote == "") {
+			t.Fatal(result, tagCalls)
 		}
 	}
 }

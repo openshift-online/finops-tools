@@ -11,33 +11,36 @@ import (
 
 func writeExtendedSupportPretty(w io.Writer, r extendedsupport.Result) error {
 	s := newStyler(w)
+	owners := listOwners(r.Summary)
 	if err := writeExtendedSupportSummary(w, s, r); err != nil {
 		return err
 	}
-	if err := writeExtendedSupportRegionWarnings(w, s, r.Summary.SkippedRegions); err != nil {
+	if err := writeExtendedSupportRegionWarnings(w, s, r.Summary.SkippedRegions, owners); err != nil {
 		return err
 	}
-	if err := writeExtendedSupportAccountWarnings(w, s, r.Summary.SkippedAccounts); err != nil {
+	if err := writeExtendedSupportAccountWarnings(w, s, r.Summary.SkippedAccounts, owners); err != nil {
 		return err
 	}
-	if err := writeExtendedSupportResourceWarnings(w, s, r.Summary.UnclassifiedResources); err != nil {
+	if err := writeExtendedSupportResourceWarnings(w, s, r.Summary.UnclassifiedResources, owners); err != nil {
 		return err
 	}
-	if err := writeChargesWithoutFindings(w, s, r.Summary.ChargesWithoutFindings); err != nil {
+	if err := writeChargesWithoutFindings(w, s, r.Summary.ChargesWithoutFindings, owners); err != nil {
 		return err
 	}
 	if len(r.Summary.PastExtendedSupportResources) > 0 {
-		if err := writeExtendedSupportResourceTable(w, s, "Past extended support", r.Summary.PastExtendedSupportResources); err != nil {
+		if err := writeExtendedSupportResourceTable(w, s, "Past extended support", r.Summary.PastExtendedSupportResources, owners); err != nil {
 			return err
 		}
 	}
-	if len(r.Records) == 0 {
-		return nil
+	if len(r.Records) > 0 {
+		if err := writeExtendedSupportResourceTable(w, s, "Resources in extended support", r.Records, owners); err != nil {
+			return err
+		}
 	}
-	return writeExtendedSupportResourceTable(w, s, "Resources in extended support", r.Records)
+	return owners.writeNotes(w)
 }
 
-func writeChargesWithoutFindings(w io.Writer, s styler, check *extendedsupport.ChargesWithoutFindingsSummary) error {
+func writeChargesWithoutFindings(w io.Writer, s styler, check *extendedsupport.ChargesWithoutFindingsSummary, owners extendedSupportOwners) error {
 	if check == nil || (len(check.Accounts) == 0 && len(check.Warnings) == 0) {
 		return nil
 	}
@@ -57,19 +60,20 @@ func writeChargesWithoutFindings(w io.Writer, s styler, check *extendedsupport.C
 		return nil
 	}
 	table := newExtendedSupportTable(w)
-	table.SetHeader([]string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "ALIAS"), cell(s, s.bold, "LAST 5 DAYS CHARGES"), cell(s, s.bold, "SCAN WARNINGS")})
+	table.SetHeader(owners.headers(s, []string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "ALIAS"), cell(s, s.bold, "LAST 5 DAYS CHARGES"), cell(s, s.bold, "SCAN WARNINGS")}))
 	for _, account := range check.Accounts {
 		warnings := "None"
 		if account.ScanIncomplete {
 			warnings = "See scan warnings"
 		}
-		table.Append([]string{account.AccountID, account.DisplayAlias, supportCostMoney(account.Amount, account.Currency), warnings})
+		table.Append(owners.row(account.AccountID, []string{account.AccountID, account.DisplayAlias, supportCostMoney(account.Amount, account.Currency), warnings}))
 	}
 	table.Render()
 	return nil
 }
 
 func writeExtendedSupportSummary(w io.Writer, s styler, r extendedsupport.Result) error {
+	owners := listOwners(r.Summary)
 	if err := writeExcludedRegions(w, r.Summary.ExcludedRegions); err != nil {
 		return err
 	}
@@ -89,7 +93,7 @@ func writeExtendedSupportSummary(w io.Writer, s styler, r extendedsupport.Result
 			selection.SelectedAccountCount, selection.EligibleAccountCount, selection.Start, selection.EndExclusive, selection.Notice); err != nil {
 			return err
 		}
-		if err := writeBillingSelectionDetails(w, s, selection); err != nil {
+		if err := writeBillingSelectionDetails(w, s, selection, owners); err != nil {
 			return err
 		}
 	}
@@ -151,11 +155,19 @@ func writeExtendedSupportSummary(w io.Writer, s styler, r extendedsupport.Result
 		if _, err := fmt.Fprintln(w, title); err != nil {
 			return err
 		}
-		if r.Summary.Costs != nil {
+		if r.Summary.Costs != nil || owners != nil {
 			table := newExtendedSupportTable(w)
-			table.SetHeader([]string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "RESOURCES"), cell(s, s.bold, "EXT SUPPORT CHARGES")})
+			headers := []string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "RESOURCES")}
+			if r.Summary.Costs != nil {
+				headers = append(headers, cell(s, s.bold, "EXT SUPPORT CHARGES"))
+			}
+			table.SetHeader(owners.headers(s, headers))
 			for _, summary := range r.Summary.ByAccount {
-				table.Append([]string{summary.AccountID, fmt.Sprint(summary.Count), supportChargesLabel(summary.SupportCost)})
+				row := []string{summary.AccountID, fmt.Sprint(summary.Count)}
+				if r.Summary.Costs != nil {
+					row = append(row, supportChargesLabel(summary.SupportCost))
+				}
+				table.Append(owners.row(summary.AccountID, row))
 			}
 			table.Render()
 		} else {
@@ -169,7 +181,7 @@ func writeExtendedSupportSummary(w io.Writer, s styler, r extendedsupport.Result
 	return nil
 }
 
-func writeBillingSelectionDetails(w io.Writer, s styler, selection *extendedsupport.BillingSelection) error {
+func writeBillingSelectionDetails(w io.Writer, s styler, selection *extendedsupport.BillingSelection, owners extendedSupportOwners) error {
 	if _, err := fmt.Fprintln(w, "Matched Extended Support usage types"); err != nil {
 		return err
 	}
@@ -199,7 +211,7 @@ func writeBillingSelectionDetails(w io.Writer, s styler, selection *extendedsupp
 		return err
 	}
 	table := newExtendedSupportTable(w)
-	table.SetHeader([]string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "NAME / ALIAS"), cell(s, s.bold, "MATCHED USAGE TYPE")})
+	table.SetHeader(owners.headers(s, []string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "NAME / ALIAS"), cell(s, s.bold, "MATCHED USAGE TYPE")}))
 	for _, account := range selection.SelectedAccounts {
 		name := account.DisplayName
 		if name == "" {
@@ -209,10 +221,10 @@ func writeBillingSelectionDetails(w io.Writer, s styler, selection *extendedsupp
 		}
 		name = SanitizeTerminal(name)
 		if len(account.UsageTypes) == 0 {
-			table.Append([]string{account.AccountID, name, "Details unavailable"})
+			table.Append(owners.row(account.AccountID, []string{account.AccountID, name, "Details unavailable"}))
 		}
 		for _, usage := range account.UsageTypes {
-			table.Append([]string{account.AccountID, name, usage})
+			table.Append(owners.row(account.AccountID, []string{account.AccountID, name, usage}))
 		}
 	}
 	table.Render()
@@ -227,7 +239,7 @@ func supportChargesLabel(charges *extendedsupport.SupportCharges) string {
 	return supportCostMoney(*charges.Amount, charges.Currency)
 }
 
-func writeExtendedSupportRegionWarnings(w io.Writer, s styler, warnings []extendedsupport.RegionWarning) error {
+func writeExtendedSupportRegionWarnings(w io.Writer, s styler, warnings []extendedsupport.RegionWarning, owners extendedSupportOwners) error {
 	if len(warnings) == 0 {
 		return nil
 	}
@@ -243,20 +255,20 @@ func writeExtendedSupportRegionWarnings(w io.Writer, s styler, warnings []extend
 	}
 
 	table := newExtendedSupportTable(w)
-	table.SetHeader([]string{
+	table.SetHeader(owners.headers(s, []string{
 		cell(s, s.bold, "ACCOUNT"),
 		cell(s, s.bold, "REGION"),
 		cell(s, s.bold, "SERVICE"),
 		cell(s, s.bold, "MESSAGE"),
-	})
+	}))
 	for _, warning := range warnings {
-		table.Append([]string{warning.AccountID, warning.Region, string(warning.Service), warning.Message})
+		table.Append(owners.row(warning.AccountID, []string{warning.AccountID, warning.Region, string(warning.Service), warning.Message}))
 	}
 	table.Render()
 	return nil
 }
 
-func writeExtendedSupportAccountWarnings(w io.Writer, s styler, warnings []extendedsupport.AccountWarning) error {
+func writeExtendedSupportAccountWarnings(w io.Writer, s styler, warnings []extendedsupport.AccountWarning, owners extendedSupportOwners) error {
 	if len(warnings) == 0 {
 		return nil
 	}
@@ -272,18 +284,18 @@ func writeExtendedSupportAccountWarnings(w io.Writer, s styler, warnings []exten
 	}
 
 	table := newExtendedSupportTable(w)
-	table.SetHeader([]string{
+	table.SetHeader(owners.headers(s, []string{
 		cell(s, s.bold, "ACCOUNT"),
 		cell(s, s.bold, "MESSAGE"),
-	})
+	}))
 	for _, warning := range warnings {
-		table.Append([]string{warning.AccountID, warning.Message})
+		table.Append(owners.row(warning.AccountID, []string{warning.AccountID, warning.Message}))
 	}
 	table.Render()
 	return nil
 }
 
-func writeExtendedSupportResourceWarnings(w io.Writer, s styler, warnings []extendedsupport.ResourceWarning) error {
+func writeExtendedSupportResourceWarnings(w io.Writer, s styler, warnings []extendedsupport.ResourceWarning, owners extendedSupportOwners) error {
 	if len(warnings) == 0 {
 		return nil
 	}
@@ -298,7 +310,7 @@ func writeExtendedSupportResourceWarnings(w io.Writer, s styler, warnings []exte
 		return err
 	}
 	table := newExtendedSupportTable(w)
-	table.SetHeader([]string{
+	table.SetHeader(owners.headers(s, []string{
 		cell(s, s.bold, "ACCOUNT"),
 		cell(s, s.bold, "REGION"),
 		cell(s, s.bold, "SERVICE"),
@@ -307,15 +319,15 @@ func writeExtendedSupportResourceWarnings(w io.Writer, s styler, warnings []exte
 		cell(s, s.bold, "ENGINE"),
 		cell(s, s.bold, "VERSION"),
 		cell(s, s.bold, "MESSAGE"),
-	})
+	}))
 	for _, warning := range warnings {
-		table.Append([]string{warning.AccountID, warning.Region, string(warning.Service), string(warning.ResourceType), warning.ResourceID, warning.Engine, warning.EngineVersion, warning.Message})
+		table.Append(owners.row(warning.AccountID, []string{warning.AccountID, warning.Region, string(warning.Service), string(warning.ResourceType), warning.ResourceID, warning.Engine, warning.EngineVersion, warning.Message}))
 	}
 	table.Render()
 	return nil
 }
 
-func writeExtendedSupportResourceTable(w io.Writer, s styler, title string, records []extendedsupport.Record) error {
+func writeExtendedSupportResourceTable(w io.Writer, s styler, title string, records []extendedsupport.Record, owners extendedSupportOwners) error {
 	if _, err := fmt.Fprintln(w); err != nil {
 		return err
 	}
@@ -348,7 +360,7 @@ func writeExtendedSupportResourceTable(w io.Writer, s styler, title string, reco
 	if showEndOfLife {
 		headers = append(headers, cell(s, s.bold, "END OF LIFE"))
 	}
-	table.SetHeader(headers)
+	table.SetHeader(owners.headers(s, headers))
 	for _, rec := range records {
 		standardEnd := "—"
 		if !rec.StandardSupportEndDate.IsZero() {
@@ -376,7 +388,7 @@ func writeExtendedSupportResourceTable(w io.Writer, s styler, title string, reco
 			}
 			row = append(row, endOfLife)
 		}
-		table.Append(row)
+		table.Append(owners.row(rec.AccountID, row))
 	}
 	table.Render()
 	return nil

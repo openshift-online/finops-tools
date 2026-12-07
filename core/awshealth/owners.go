@@ -3,19 +3,17 @@ package awshealth
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	coreaccount "github.com/openshift-online/finops-tools/core/account"
 	"github.com/openshift-online/finops-tools/core/accountreview"
 	"github.com/openshift-online/finops-tools/core/parallel"
 )
 
 // resolveAccountOwners enriches the filtered findings without assuming member
-// roles. Tag lookups are deduplicated by payer/account and bounded to five workers.
+// roles. Contact lookups are deduplicated by payer/account and bounded to five workers.
 func resolveAccountOwners(ctx context.Context, q Query, result *Result) error {
 	type accountKey struct{ payerID, accountID string }
-	type ownerResult struct{ email, message string }
+	type ownerResult struct{ email, message, note string }
 	configs := make(map[string]aws.Config, len(q.Targets))
 	for _, target := range q.Targets {
 		if _, exists := configs[target.AccountID]; !exists {
@@ -33,25 +31,22 @@ func resolveAccountOwners(ctx context.Context, q Query, result *Result) error {
 			}
 		}
 	}
-	listTags := q.listTags
-	if listTags == nil {
-		listTags = coreaccount.ListTags
+	resolver := accountreview.OwnerContactResolver{
+		GetOperationsContactEmail: q.getOperationsContactEmail,
+		ListTags:                  q.listTags,
 	}
 	owners := make([]ownerResult, len(keys))
 	workers := min(parallel.WorkersOrDefault(q.Workers), 5)
 	if err := parallel.ForEach(ctx, workers, len(keys), func(ctx context.Context, i int) error {
 		key := keys[i]
-		tags, err := listTags(ctx, configs[key.payerID], key.accountID)
-		if err != nil {
-			err = fmt.Errorf("list account tags: %w", err)
-		} else {
-			owners[i].email, err = accountreview.ResolveOwnerEmail(tags, "")
-		}
+		contact, err := resolver.Resolve(ctx, configs[key.payerID], key.accountID, key.payerID)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		if err != nil {
 			owners[i].message = err.Error()
+		} else {
+			owners[i].email, owners[i].note = contact.OwnerEmail, contact.OwnerNote
 		}
 		return ctx.Err()
 	}); err != nil {
@@ -63,6 +58,7 @@ func resolveAccountOwners(ctx context.Context, q Query, result *Result) error {
 			account := &event.Accounts[j]
 			owner := owners[indexes[accountKey{event.PayerAccountID, account.AccountID}]]
 			account.OwnerEmail, account.OwnerError = owner.email, owner.message
+			account.OwnerNote = owner.note
 			if owner.message != "" {
 				result.Warnings = append(result.Warnings, Warning{
 					PayerAccountID: event.PayerAccountID, EventARN: event.ARN,

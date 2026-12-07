@@ -28,7 +28,7 @@ func TestBillingSelectionSanitizesAccountNameAndAlias(t *testing.T) {
 					}},
 				}
 				var pretty bytes.Buffer
-				if err := writeBillingSelectionDetails(&pretty, styler{}, selection); err != nil {
+				if err := writeBillingSelectionDetails(&pretty, styler{}, selection, nil); err != nil {
 					t.Fatal(err)
 				}
 				got := pretty.String()
