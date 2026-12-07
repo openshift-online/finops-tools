@@ -394,6 +394,125 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		// Generated ids are checked across groups, not only within them: a
+		// shared section and a single-scope panel section share the document,
+		// scope-prefixed anchors can collide across panels, and the shell
+		// reserves ids of its own (dl-csv, dl-json, source-data, panel-<scope>).
+		{
+			name: "shared and single-scope panel section share an id",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Shared: []Section{
+					{ID: "s-account", Title: "Cost by account"},
+				},
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "s-account", Title: "Cost by account"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "s-account"`,
+		},
+		{
+			name: "scope-prefixed anchors collide across panels",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "prod", Label: "Production"},
+						Sections: []Section{{ID: "s-account", Title: "Cost by account"}},
+					},
+					{
+						Scope:    Scope{ID: "prod-s", Label: "Production again"},
+						Sections: []Section{{ID: "account", Title: "Cost by account"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "prod-s-account"`,
+		},
+		{
+			name: "section id matches the source-data island",
+			report: Report{
+				Org:        "Cloud Financial Operations",
+				Title:      "Test Report",
+				Slug:       "test",
+				Month:      "2026-11",
+				SourceJSON: `{"x":1}`,
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "source-data", Title: "Source"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "source-data"`,
+		},
+		{
+			name: "section anchor matches a panel element id",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+					{
+						Scope:    Scope{ID: "panel", Label: "Panel"},
+						Sections: []Section{{ID: "all", Title: "All"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "panel-all"`,
+		},
+		{
+			name: "section id matches a shell button id",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "dl-csv", Title: "Download"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "dl-csv"`,
+		},
+		{
+			// The tab strip and its tab ids exist only when there is a scope
+			// axis, so a single-scope report may use "scopes" as a section id.
+			name: "single-scope section id named scopes",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "scopes", Title: "Scopes"}},
+					},
+				},
+			},
+			wantErr: false,
+		},
 	}
 
 	for _, tt := range tests {

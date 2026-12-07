@@ -23,10 +23,12 @@ func StaticChecks(doc []byte) []string {
 	violations = append(violations, checkTitleOnWhyButton(doc)...)
 	violations = append(violations, checkSQLInMarkup(doc)...)
 	violations = append(violations, checkSecondYAxis(doc)...)
-	violations = append(violations, checkElementCounts(doc)...)
 
-	// Checks that run over stripped markup (style and script contents removed)
+	// Checks that run over stripped markup (style and script contents
+	// removed). The element counts run here too: a script-shaped string
+	// inside the JSON data island is report data, not an element.
 	stripped := stripStyleAndScriptContents(doc)
+	violations = append(violations, checkElementCounts(stripped)...)
 	violations = append(violations, checkRawColour(stripped)...)
 	violations = append(violations, checkAmber(stripped)...)
 
@@ -36,38 +38,42 @@ func StaticChecks(doc []byte) []string {
 // stripStyleAndScriptContents removes the contents of <style> and <script>
 // elements, leaving the tags themselves intact. This allows colour and amber
 // checks to see only markup (inline style attributes, SVG presentation
-// attributes, class names) without firing on the vendored stylesheet.
+// attributes, class names) without firing on the vendored stylesheet, and
+// keeps the element counts from reading script-shaped or style-shaped strings
+// that arrive as report data inside the JSON data island.
 //
 // The strip handles both <style>...</style> and <script>...</script>, as well
 // as <script type="...">...</script>. It preserves the opening and closing tags
 // so the element-count check still sees them.
+//
+// Script contents are removed first: a raw-text context is the only place a
+// literal "<style" can appear unescaped, so stripping scripts before styles
+// keeps such a string from pairing with the real stylesheet's closing tag and
+// excising half the document.
 func stripStyleAndScriptContents(doc []byte) []byte {
-	// Strip <style>contents</style> → <style></style>
-	styleRE := regexp.MustCompile(`(?s)<style[^>]*>.*?</style>`)
-	stripped := styleRE.ReplaceAllFunc(doc, func(match []byte) []byte {
-		// Find the end of the opening tag
-		openEnd := bytes.IndexByte(match, '>')
-		if openEnd == -1 {
-			return match
-		}
-		// Return opening tag + closing tag with contents removed
-		return append(match[:openEnd+1], []byte("</style>")...)
-	})
+	// strip replaces each element the regex matches with its opening tag plus
+	// closing, contents removed. The replacement is built in fresh storage:
+	// the callback receives a subslice of its input, and appending to that
+	// would overwrite the caller's bytes in place.
+	strip := func(doc []byte, elementRE *regexp.Regexp, closing string) []byte {
+		return elementRE.ReplaceAllFunc(doc, func(match []byte) []byte {
+			// Find the end of the opening tag
+			openEnd := bytes.IndexByte(match, '>')
+			if openEnd == -1 {
+				return match
+			}
+			out := make([]byte, 0, openEnd+1+len(closing))
+			out = append(out, match[:openEnd+1]...)
+			return append(out, closing...)
+		})
+	}
 
 	// Strip <script>contents</script> → <script></script>
 	// and <script type="...">contents</script> → <script type="..."></script>
-	scriptRE := regexp.MustCompile(`(?s)<script[^>]*>.*?</script>`)
-	stripped = scriptRE.ReplaceAllFunc(stripped, func(match []byte) []byte {
-		// Find the end of the opening tag
-		openEnd := bytes.IndexByte(match, '>')
-		if openEnd == -1 {
-			return match
-		}
-		// Return opening tag + closing tag with contents removed
-		return append(match[:openEnd+1], []byte("</script>")...)
-	})
+	stripped := strip(doc, regexp.MustCompile(`(?s)<script[^>]*>.*?</script>`), "</script>")
 
-	return stripped
+	// Strip <style>contents</style> → <style></style>
+	return strip(stripped, regexp.MustCompile(`(?s)<style[^>]*>.*?</style>`), "</style>")
 }
 
 // checkCharsetInFirst1KB verifies that charset=utf-8 appears in the first 1024
@@ -88,8 +94,11 @@ func checkCharsetInFirst1KB(doc []byte) []string {
 // fetched at view time (R-3.1, R-3.5). Fonts, stylesheets and scripts must all
 // be inlined.
 func checkRemoteReferences(doc []byte) []string {
-	// Look for src="http..." or href="http..."
-	re := regexp.MustCompile(`(?i)(src|href)="https?://[^"]+`)
+	// Look for src="http..." or href="http...", in either quote style, and
+	// the protocol-relative form ("//host/path"): all three fetch at view
+	// time. Fragment links and data: URLs do not, and relative URLs are the
+	// shell's own fragments, so none of those are matched.
+	re := regexp.MustCompile(`(?i)(src|href)=["'](?:https?:)?//[^"']+`)
 	matches := re.FindAll(doc, -1)
 	if len(matches) > 0 {
 		examples := make([]string, 0, 3)
@@ -109,9 +118,15 @@ func checkRemoteReferences(doc []byte) []string {
 // not keyboard-accessible and cannot hold the amount of text the provenance
 // needs.
 func checkTitleOnWhyButton(doc []byte) []string {
-	// Look for class="why" with a title attribute anywhere in the tag
-	if regexp.MustCompile(`(?i)class="why"[^>]*\btitle=`).Match(doc) {
-		return []string{"R-6.4/R-10.8: the KPI provenance button uses a title attribute"}
+	// Inspect each opening tag's own attributes, so neither attribute order
+	// nor attributes on a neighbouring element can hide or invent the
+	// combination.
+	tagRE := regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9-]*)[^>]*>`)
+	titleRE := regexp.MustCompile(`(?i)\btitle\s*=`)
+	for _, tag := range tagRE.FindAll(doc, -1) {
+		if bytes.Contains(tag, []byte(`class="why"`)) && titleRE.Match(tag) {
+			return []string{"R-6.4/R-10.8: the KPI provenance button uses a title attribute"}
+		}
 	}
 	return nil
 }
@@ -139,6 +154,10 @@ func checkSecondYAxis(doc []byte) []string {
 // and exactly one executable <script> element (R-1.1, R-3.1). A second one means
 // a report template grew its own, which R-1.1 forbids and is the only way a raw
 // colour could hide behind the strip.
+//
+// The count runs over stripped markup, so a script-shaped or style-shaped
+// string carried as report data inside the JSON data island does not count as
+// an element.
 //
 // Executable means: no type attribute, or a JavaScript type. A
 // <script type="application/json"> data island is not executable and is exempt
@@ -251,8 +270,10 @@ func checkRawColour(doc []byte) []string {
 func findColoursInCSS(css []byte, seen map[string]bool) []string {
 	var colours []string
 	// Look for hex colours: #fff, #ffffff, #ffffffff
-	// or rgb/rgba: rgb(1,2,3), rgba(1,2,3,0.4)
-	re := regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|rgba?\([0-9][^)]*\)`)
+	// or rgb/rgba: rgb(1,2,3), rgba(1,2,3,0.4). CSS allows whitespace after
+	// the opening parenthesis, so rgb( 1,2,3) is matched too; a var() inside
+	// the parentheses (rgb(var(--token-rgb) / a)) still is not.
+	re := regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|rgba?\([[:space:]]*[0-9][^)]*\)`)
 	matches := re.FindAll(css, -1)
 	for _, m := range matches {
 		s := string(m)
@@ -264,27 +285,101 @@ func findColoursInCSS(css []byte, seen map[string]bool) []string {
 	return colours
 }
 
-// checkAmber verifies that amber appears only in the banner (class="provenance")
-// and status chips (class="chip...") (R-4.2a, R-4.4). Amber is the warning colour
-// and is reserved for those two contexts.
+// checkAmber verifies that the amber colour appears only in the banner
+// (class="provenance") and status chips (class="chip...") (R-4.2a, R-4.4).
+// Amber is the warning colour and is reserved for those two contexts.
 //
-// This check runs over stripped markup, so it only sees class names and inline
+// The check walks elements, not lines: a line can carry an allowed chip and an
+// unrelated amber-styled sibling, and ordinary report text — an account named
+// "Amber", a section titled "Amber" — is not a colour at all. Amber is examined
+// only where it can carry colour (the class list, style and the SVG
+// presentation attributes) and only on an element whose own class, or an
+// ancestor's class, is not one of the two reserved contexts.
+//
+// This check runs over stripped markup, so it sees class names and inline
 // styles, not the vendored stylesheet.
 func checkAmber(doc []byte) []string {
-	// Split by newlines and filter out lines containing allowed classes
-	lines := bytes.Split(doc, []byte("\n"))
-	for _, line := range lines {
-		// Skip lines with class="provenance" or class="chip...
-		if bytes.Contains(line, []byte(`class="provenance"`)) {
+	// The stack of open elements; each records whether the element, or an
+	// ancestor of it, is a context the amber reservation allows.
+	var stack []struct {
+		name    string
+		allowed bool
+	}
+
+	for _, m := range amberTagRE.FindAllSubmatch(doc, -1) {
+		name := string(m[2])
+		if len(m[1]) > 0 {
+			// A closing tag: pop to its matching opening tag. The markup the
+			// shell emits is balanced, so the match is always on the stack.
+			for i := len(stack) - 1; i >= 0; i-- {
+				if stack[i].name == name {
+					stack = stack[:i]
+					break
+				}
+			}
 			continue
 		}
-		if bytes.Contains(line, []byte(`class="chip`)) {
-			continue
+		attrs := m[3]
+		allowed := hasAllowedAmberClass(attrs)
+		for _, el := range stack {
+			allowed = allowed || el.allowed
 		}
-		// Check if amber appears on this line
-		if regexp.MustCompile(`(?i)\bamber\b`).Match(line) {
+		if !allowed && amberInColourBearingAttrs(attrs) {
 			return []string{"R-4.2a/R-4.4: amber appears outside the banner and status chips"}
+		}
+		if !voidElements[name] && !bytes.HasSuffix(attrs, []byte("/")) {
+			stack = append(stack, struct {
+				name    string
+				allowed bool
+			}{name, allowed})
 		}
 	}
 	return nil
+}
+
+var (
+	amberWordRE = regexp.MustCompile(`(?i)\bamber\b`)
+	// amberTagRE matches one opening or closing tag, keeping the attribute
+	// text (including quoted values, which may contain ">") in group 3.
+	amberTagRE  = regexp.MustCompile(`(?s)<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>`)
+	classAttrRE = regexp.MustCompile(`(?i)\bclass\s*=\s*("([^"]*)"|'([^']*)')`)
+	// amberAttrRE lists the attributes that can colour an element: the class
+	// list (a class routes to a stylesheet rule), style and the SVG
+	// presentation attributes.
+	amberAttrRE = regexp.MustCompile(`(?i)\b(class|style|fill|stroke|stop-color|flood-color|lighting-color|color)\s*=\s*("[^"]*"|'[^']*')`)
+)
+
+// voidElements are the HTML elements that never take a closing tag, so the
+// amber walk does not stack them.
+var voidElements = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true,
+	"hr": true, "img": true, "input": true, "link": true, "meta": true,
+	"param": true, "source": true, "track": true, "wbr": true,
+}
+
+// hasAllowedAmberClass reports whether attrs carries class="provenance" or a
+// class="chip..." — the two contexts the amber reservation allows.
+func hasAllowedAmberClass(attrs []byte) bool {
+	for _, m := range classAttrRE.FindAllSubmatch(attrs, -1) {
+		val := m[2]
+		if val == nil {
+			val = m[3]
+		}
+		if bytes.Equal(val, []byte("provenance")) || bytes.HasPrefix(val, []byte("chip")) {
+			return true
+		}
+	}
+	return false
+}
+
+// amberInColourBearingAttrs reports whether the word amber appears in an
+// attribute that can colour the element. Other attributes — an aria-label
+// reading "Amber", say — cannot carry colour and are not the check's business.
+func amberInColourBearingAttrs(attrs []byte) bool {
+	for _, m := range amberAttrRE.FindAllSubmatch(attrs, -1) {
+		if amberWordRE.Match(m[2]) {
+			return true
+		}
+	}
+	return false
 }

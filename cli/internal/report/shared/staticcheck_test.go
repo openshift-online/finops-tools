@@ -26,8 +26,23 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 			contains: "remote reference",
 		},
 		{
+			name:     "remote reference in single-quoted attribute",
+			doc:      `<img src='https://example.com/image.png'>`,
+			contains: "remote reference",
+		},
+		{
+			name:     "remote reference, protocol-relative URL",
+			doc:      `<img src="//example.com/image.png">`,
+			contains: "remote reference",
+		},
+		{
 			name:     "title attribute on .why button",
 			doc:      `<button class="why" title="Click for details">?</button>`,
+			contains: "title attribute",
+		},
+		{
+			name:     "title attribute before class on .why button",
+			doc:      `<button title="Click for details" class="why">?</button>`,
 			contains: "title attribute",
 		},
 		{
@@ -51,6 +66,11 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 			contains: "raw colour",
 		},
 		{
+			name:     "raw rgb colour with whitespace after the parenthesis",
+			doc:      `<td style="color:rgb( 255,0,0)">Red text</td>`,
+			contains: "raw colour",
+		},
+		{
 			name:     "second y-axis",
 			doc:      `<div class="chart" data-axis-right="true">`,
 			contains: "second y-axis",
@@ -58,6 +78,12 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 		{
 			name:     "amber outside allowed classes",
 			doc:      `<span class="metric" style="color: amber">Warning</span>`,
+			contains: "amber",
+		},
+		{
+			// An allowed chip on the same line must not excuse a sibling.
+			name:     "amber-styled sibling of an allowed chip",
+			doc:      `<span class="chip-open">Open</span><div style="color:var(--amber)">Other</div>`,
 			contains: "amber",
 		},
 		{
@@ -185,7 +211,9 @@ func TestStaticChecksSeeThroughToMarkup(t *testing.T) {
 }
 
 // TestStaticChecksAllowsAmberInProvenanceAndChips verifies that amber is
-// allowed in class="provenance" and class="chip..." contexts.
+// allowed in class="provenance" and class="chip..." contexts, in descendants
+// of those elements, and in places that are not colours at all: ordinary
+// report text and non-colour attributes.
 func TestStaticChecksAllowsAmberInProvenanceAndChips(t *testing.T) {
 	tests := []struct {
 		name string
@@ -202,6 +230,19 @@ func TestStaticChecksAllowsAmberInProvenanceAndChips(t *testing.T) {
 		{
 			name: "amber in chip-closed",
 			doc:  `<div class="chip-closed"><style>:root{--amber:#f90} .chip-closed{background:var(--amber)}</style></div>`,
+		},
+		{
+			name: "amber in a descendant of the provenance banner",
+			doc:  `<div class="provenance"><b style="color:var(--amber)">note</b></div>`,
+		},
+		{
+			// A section title or account name is data, not a colour.
+			name: "amber as ordinary report text",
+			doc:  `<h2>Amber usage by team</h2><td>Amber squad</td>`,
+		},
+		{
+			name: "amber in a non-colour attribute",
+			doc:  `<span data-note="Amber reserves">context</span>`,
 		},
 	}
 
@@ -220,12 +261,66 @@ func TestStaticChecksAllowsAmberInProvenanceAndChips(t *testing.T) {
 // TestStaticChecksAllowsJSONDataIsland verifies that a JSON data island
 // (non-executable script) is exempt from the script count.
 func TestStaticChecksAllowsJSONDataIsland(t *testing.T) {
-	doc := `<script>console.log('behavior')</script><script type="application/json" id="source-data">{"x":1}</script>`
-	violations := StaticChecks([]byte(doc))
-	for _, v := range violations {
-		if strings.Contains(v, "one <script>") {
-			t.Errorf("expected no violation for JSON data island, got: %q", v)
+	docs := []string{
+		`<script>console.log('behavior')</script><script type="application/json" id="source-data">{"x":1}</script>`,
+		// Script-shaped text inside the island is report data, not an element.
+		`<script>console.log('behavior')</script><script type="application/json" id="source-data">{"service":"<script>"}</script>`,
+	}
+	for _, doc := range docs {
+		for _, v := range StaticChecks([]byte(doc)) {
+			if strings.Contains(v, "executable <script>") {
+				t.Errorf("expected no executable-script violation for %q, got: %q", doc, v)
+			}
 		}
+	}
+}
+
+// TestStaticChecksPassScriptShapedSourceData covers the rendered case: report
+// data can carry the literal string "<script>", safely embedded in the JSON
+// data island, and the element counts must not read it as a second behaviour
+// script.
+func TestStaticChecksPassScriptShapedSourceData(t *testing.T) {
+	r := singlePanelReport()
+	r.SourceJSON = `{"service":"<script>","alias":"<style>"}`
+
+	var buf bytes.Buffer
+	if err := Render(&buf, r); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	violations := StaticChecks(buf.Bytes())
+	if len(violations) > 0 {
+		t.Errorf("expected no violations, got: %v", violations)
+	}
+}
+
+// TestStaticChecksAllowLocalReferences verifies fragment links, data: URLs
+// and relative URLs pass the remote-reference check: the rail and tabs use
+// fragments, and a data: URL is inlined by definition.
+func TestStaticChecksAllowLocalReferences(t *testing.T) {
+	docs := []string{
+		`<a href="#s-account">Cost by account</a>`,
+		`<img src="data:image/png;base64,iVBORw0KGgo=">`,
+		`<a href="sections/account.html">Cost by account</a>`,
+	}
+	for _, doc := range docs {
+		for _, v := range StaticChecks([]byte(doc)) {
+			if strings.Contains(v, "remote reference") {
+				t.Errorf("expected no remote-reference violation for %q, got: %q", doc, v)
+			}
+		}
+	}
+}
+
+// TestStaticChecksDoNotMutateInput verifies the strip builds its replacements
+// in fresh storage. The callbacks receive subslices of the caller's bytes, so
+// appending the closing tag to a match would overwrite the caller's document
+// in place.
+func TestStaticChecksDoNotMutateInput(t *testing.T) {
+	doc := []byte(`<style>body{color:red}</style><script>console.log("hello world")</script><p>text</p>`)
+	want := string(doc)
+	_ = StaticChecks(doc)
+	if string(doc) != want {
+		t.Errorf("StaticChecks mutated its input:\n got %q\nwant %q", doc, want)
 	}
 }
 

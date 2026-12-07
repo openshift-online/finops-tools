@@ -147,6 +147,56 @@ func Validate(r Report) error {
 		seen[s.ID] = true
 	}
 
+	// Every id the shell writes must be unique document-wide (R-2.3, R-10.2).
+	// The per-group checks above cannot see across groups: a shared section
+	// and a single-scope panel section can share an id, scope-prefixed
+	// anchors can collide ("prod" + "s-account" vs "prod-s" + "account"), and
+	// a generated anchor can match an id the shell reserves for itself
+	// ("source-data", "panel-all"). Collect the complete set the render will
+	// emit — under the same conditions layout.html emits it — and reject any
+	// collision before Render writes a document with duplicate ids, which
+	// break the contents rail, aria-controls and getElementById.
+	multi := len(r.Panels) > 1
+	ids := make(map[string]string) // generated id -> first place it comes from
+	addID := func(id, where string) {
+		if id == "" {
+			return // empty ids are reported by the checks above
+		}
+		if prev, dup := ids[id]; dup {
+			errs = append(errs, fmt.Errorf("duplicate generated id %q: %s and %s both produce it", id, prev, where))
+			return
+		}
+		ids[id] = where
+	}
+
+	// Ids the shell reserves for its own elements, on the terms layout.html
+	// renders them: the masthead buttons always, the source-data island only
+	// when there is data, the tab strip only when there is a scope axis.
+	addID("dl-csv", "the CSV export button")
+	addID("dl-json", "the JSON export button")
+	if r.SourceJSON != "" {
+		addID("source-data", "the source-data island")
+	}
+	if multi {
+		addID("scopes", "the scope tab strip")
+	}
+
+	for _, s := range r.Shared {
+		addID(s.ID, fmt.Sprintf("shared section %q", s.ID))
+	}
+	for _, p := range r.Panels {
+		if p.Scope.ID == "" {
+			continue // already reported above
+		}
+		addID("panel-"+p.Scope.ID, fmt.Sprintf("the panel for scope %q", p.Scope.ID))
+		if multi {
+			addID("tab-"+p.Scope.ID, fmt.Sprintf("the tab for scope %q", p.Scope.ID))
+		}
+		for _, s := range p.Sections {
+			addID(sectionAnchorID(p.Scope.ID, s.ID, multi), fmt.Sprintf("section %q in scope %q", s.ID, p.Scope.ID))
+		}
+	}
+
 	// Check all sections for non-struct VMs (R-2.6). A nil VM is allowed
 	// (not every section has a view model), but a non-nil VM must be a
 	// concrete struct — never a map, scalar, slice, or pointer. A Partial
