@@ -87,6 +87,19 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 			contains: "amber",
 		},
 		{
+			// data-class is not class: the hyphen must not let a
+			// data attribute count as a chip.
+			name:     "data-class attribute impersonating a chip",
+			doc:      `<span data-class="chip-open" style="color:var(--amber)">Warning</span>`,
+			contains: "amber",
+		},
+		{
+			// A chip is a whole class token, not a prefix of one.
+			name:     "amber on an element whose class only prefixes chip",
+			doc:      `<span class="metric chipotle" style="color:var(--amber)">Warning</span>`,
+			contains: "amber",
+		},
+		{
 			name:     "second style element",
 			doc:      `<style>body{}</style><style>.x{}</style>`,
 			contains: "one <style>",
@@ -230,6 +243,17 @@ func TestStaticChecksAllowsAmberInProvenanceAndChips(t *testing.T) {
 		{
 			name: "amber in chip-closed",
 			doc:  `<div class="chip-closed"><style>:root{--amber:#f90} .chip-closed{background:var(--amber)}</style></div>`,
+		},
+		{
+			// A chip token is recognised anywhere in the class list,
+			// not only at its start.
+			name: "amber in an element with other classes before the chip",
+			doc:  `<div class="metric chip-open"><style>:root{--amber:#f90} .chip-open{border:1px solid var(--amber)}</style></div>`,
+		},
+		{
+			// data-class is not class; it cannot colour anything.
+			name: "amber in a data-class attribute",
+			doc:  `<span data-class="chip-open" data-style="color:var(--amber)">context</span>`,
 		},
 		{
 			name: "amber in a descendant of the provenance banner",

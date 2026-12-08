@@ -319,15 +319,15 @@ func checkAmber(doc []byte) []string {
 			}
 			continue
 		}
-		attrs := m[3]
-		allowed := hasAllowedAmberClass(attrs)
+		parsed := parseAttrs(m[3])
+		allowed := hasAllowedAmberClass(parsed)
 		for _, el := range stack {
 			allowed = allowed || el.allowed
 		}
-		if !allowed && amberInColourBearingAttrs(attrs) {
+		if !allowed && amberInColourBearingAttrs(parsed) {
 			return []string{"R-4.2a/R-4.4: amber appears outside the banner and status chips"}
 		}
-		if !voidElements[name] && !bytes.HasSuffix(attrs, []byte("/")) {
+		if !voidElements[name] && !bytes.HasSuffix(m[3], []byte("/")) {
 			stack = append(stack, struct {
 				name    string
 				allowed bool
@@ -342,11 +342,21 @@ var (
 	// amberTagRE matches one opening or closing tag, keeping the attribute
 	// text (including quoted values, which may contain ">") in group 3.
 	amberTagRE  = regexp.MustCompile(`(?s)<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>`)
-	classAttrRE = regexp.MustCompile(`(?i)\bclass\s*=\s*("([^"]*)"|'([^']*)')`)
-	// amberAttrRE lists the attributes that can colour an element: the class
-	// list (a class routes to a stylesheet rule), style and the SVG
+	// attrRE matches one attribute of an opening tag: a name, =, and a
+	// quoted value. Names are matched exactly, so data-class does not
+	// impersonate class.
+	attrRE = regexp.MustCompile(`([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*("[^"]*"|'[^']*')`)
+	// amberAttrNames lists the attributes that can colour an element: the
+	// class list (a routes to a stylesheet rule), style and the SVG
 	// presentation attributes.
-	amberAttrRE = regexp.MustCompile(`(?i)\b(class|style|fill|stroke|stop-color|flood-color|lighting-color|color)\s*=\s*("[^"]*"|'[^']*')`)
+	amberAttrNames = [][]byte{
+		[]byte("class"), []byte("style"), []byte("fill"), []byte("stroke"),
+		[]byte("stop-color"), []byte("flood-color"), []byte("lighting-color"),
+		[]byte("color"),
+	}
+	provenanceClass = []byte("provenance")
+	chipClass       = []byte("chip")
+	chipPrefix      = []byte("chip-")
 )
 
 // voidElements are the HTML elements that never take a closing tag, so the
@@ -357,28 +367,62 @@ var voidElements = map[string]bool{
 	"param": true, "source": true, "track": true, "wbr": true,
 }
 
-// hasAllowedAmberClass reports whether attrs carries class="provenance" or a
-// class="chip..." — the two contexts the amber reservation allows.
-func hasAllowedAmberClass(attrs []byte) bool {
-	for _, m := range classAttrRE.FindAllSubmatch(attrs, -1) {
-		val := m[2]
-		if val == nil {
-			val = m[3]
+// attr is one parsed attribute of an opening tag.
+type attr struct {
+	name  []byte
+	value []byte
+}
+
+// parseAttrs splits an opening tag's attribute text into name/value pairs.
+// The shell quotes every attribute value, so anything without a quoted value
+// is not an attribute and is dropped.
+func parseAttrs(attrs []byte) []attr {
+	parsed := make([]attr, 0, 4)
+	for _, m := range attrRE.FindAllSubmatch(attrs, -1) {
+		value := m[2]
+		if len(value) >= 2 {
+			value = value[1 : len(value)-1] // drop the quotes
 		}
-		if bytes.Equal(val, []byte("provenance")) || bytes.HasPrefix(val, []byte("chip")) {
-			return true
+		parsed = append(parsed, attr{name: m[1], value: value})
+	}
+	return parsed
+}
+
+// hasAllowedAmberClass reports whether the element's class list carries the
+// provenance token or a chip token — chip or chip-… — the two contexts the
+// amber reservation allows. The class list is examined token by token, so a
+// chip is still recognised when other classes surround it.
+func hasAllowedAmberClass(attrs []attr) bool {
+	for _, a := range attrs {
+		if !bytes.EqualFold(a.name, []byte("class")) {
+			continue
+		}
+		for _, tok := range bytes.Fields(a.value) {
+			if bytes.EqualFold(tok, provenanceClass) || chipToken(tok) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// chipToken reports whether a class token is one of the status chips the
+// stylesheet defines: chip itself, or a chip-… variant. A token that merely
+// starts with "chip", such as chipotle, is not a chip.
+func chipToken(tok []byte) bool {
+	return bytes.EqualFold(tok, chipClass) || bytes.HasPrefix(tok, chipPrefix)
+}
+
 // amberInColourBearingAttrs reports whether the word amber appears in an
 // attribute that can colour the element. Other attributes — an aria-label
-// reading "Amber", say — cannot carry colour and are not the check's business.
-func amberInColourBearingAttrs(attrs []byte) bool {
-	for _, m := range amberAttrRE.FindAllSubmatch(attrs, -1) {
-		if amberWordRE.Match(m[2]) {
-			return true
+// reading "Amber", or data-class, say — cannot carry colour and are not
+// the check's business.
+func amberInColourBearingAttrs(attrs []attr) bool {
+	for _, a := range attrs {
+		for _, name := range amberAttrNames {
+			if bytes.EqualFold(a.name, name) && amberWordRE.Match(a.value) {
+				return true
+			}
 		}
 	}
 	return false
