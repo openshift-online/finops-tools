@@ -106,31 +106,44 @@ func (c *Client) listUpcomingEvents(ctx context.Context, now time.Time, until *t
 }
 
 func (c *Client) AffectedAccounts(ctx context.Context, eventARN string) ([]string, error) {
+	accounts, _, err := c.affectedAccountsWithScope(ctx, eventARN)
+	return accounts, err
+}
+
+// affectedAccountsWithScope preserves any nonempty scope returned across pages.
+func (c *Client) affectedAccountsWithScope(ctx context.Context, eventARN string) ([]string, string, error) {
 	accounts, seenTokens := make(map[string]bool), make(map[string]bool)
+	var scope string
 	var token *string
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		apilog.Log(ctx, "Health.DescribeAffectedAccountsForOrganization")
 		out, err := c.api.DescribeAffectedAccountsForOrganization(ctx, &health.DescribeAffectedAccountsForOrganizationInput{EventArn: aws.String(eventARN), MaxResults: aws.Int32(100), NextToken: token})
 		if err != nil {
-			return nil, fmt.Errorf("Health.DescribeAffectedAccountsForOrganization: %w", err)
+			return nil, "", fmt.Errorf("Health.DescribeAffectedAccountsForOrganization: %w", err)
 		}
 		if out == nil {
-			return nil, fmt.Errorf("Health.DescribeAffectedAccountsForOrganization returned no response")
+			return nil, "", fmt.Errorf("Health.DescribeAffectedAccountsForOrganization returned no response")
 		}
 		if out.EventScopeCode == healthtypes.EventScopeCodeNone {
-			return nil, fmt.Errorf("health event is invalid or no longer available")
+			return nil, "", fmt.Errorf("health event is invalid or no longer available")
+		}
+		if pageScope := string(out.EventScopeCode); pageScope != "" {
+			if scope != "" && scope != pageScope {
+				return nil, "", fmt.Errorf("Health.DescribeAffectedAccountsForOrganization returned conflicting event scopes %q and %q", scope, pageScope)
+			}
+			scope = pageScope
 		}
 		for _, id := range out.AffectedAccounts {
 			if !validAccountID(id) {
-				return nil, fmt.Errorf("health returned invalid affected account %q", id)
+				return nil, "", fmt.Errorf("health returned invalid affected account %q", id)
 			}
 			accounts[id] = true
 		}
 		if err := nextPage(out.NextToken, seenTokens); err != nil {
-			return nil, fmt.Errorf("Health.DescribeAffectedAccountsForOrganization: %w", err)
+			return nil, "", fmt.Errorf("Health.DescribeAffectedAccountsForOrganization: %w", err)
 		}
 		token = out.NextToken
 		if aws.ToString(token) == "" {
@@ -139,7 +152,7 @@ func (c *Client) AffectedAccounts(ctx context.Context, eventARN string) ([]strin
 				ids = append(ids, id)
 			}
 			sort.Strings(ids)
-			return ids, nil
+			return ids, scope, nil
 		}
 	}
 }

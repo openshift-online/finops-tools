@@ -285,6 +285,82 @@ func TestUpcomingPublicEventDoesNotInventAffectedAccounts(t *testing.T) {
 	}
 }
 
+func TestUpcomingMissingEventScope(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		lookupScope  ht.EventScopeCode
+		withAccounts bool
+		wantWarning  bool
+	}{
+		{name: "public scope from account lookup", lookupScope: ht.EventScopeCodePublic},
+		{name: "account scope from account lookup", lookupScope: ht.EventScopeCodeAccountSpecific, withAccounts: true},
+		{name: "missing scope with accounts", withAccounts: true},
+		{name: "missing scope without accounts", wantWarning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detailCalls, resourceCalls := 0, 0
+			api := fakeAPI{
+				events: func(*health.DescribeEventsForOrganizationInput) (*health.DescribeEventsForOrganizationOutput, error) {
+					event := testEvent("event", "AWS_RDS_PLANNED_LIFECYCLE_EVENT", "RDS", 1)
+					event.EventScopeCode = ""
+					return &health.DescribeEventsForOrganizationOutput{Events: []ht.OrganizationEvent{event}}, nil
+				},
+				accounts: func(*health.DescribeAffectedAccountsForOrganizationInput) (*health.DescribeAffectedAccountsForOrganizationOutput, error) {
+					out := &health.DescribeAffectedAccountsForOrganizationOutput{EventScopeCode: tc.lookupScope}
+					if tc.withAccounts {
+						out.AffectedAccounts = []string{testAccount}
+					}
+					return out, nil
+				},
+				details: func(in *health.DescribeEventDetailsForOrganizationInput) (*health.DescribeEventDetailsForOrganizationOutput, error) {
+					detailCalls++
+					id := in.OrganizationEventDetailFilters[0].AwsAccountId
+					if tc.withAccounts {
+						if aws.ToString(id) != testAccount {
+							t.Fatalf("wrong account for event details: %v", id)
+						}
+					} else if tc.wantWarning || id != nil {
+						t.Fatal("event details requested without a confirmed public scope")
+					}
+					return detailResponse(in, "Extended Support begins soon."), nil
+				},
+				resources: func(in *health.DescribeAffectedEntitiesForOrganizationInput) (*health.DescribeAffectedEntitiesForOrganizationOutput, error) {
+					resourceCalls++
+					return fakeAPI{}.DescribeAffectedEntitiesForOrganization(context.Background(), in)
+				},
+			}
+			result, err := FetchUpcoming(context.Background(), testQuery(api))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantWarning {
+				if result.Complete || len(result.Events) != 0 || len(result.Warnings) != 1 || detailCalls != 0 || resourceCalls != 0 {
+					t.Fatalf("result=%+v details=%d resources=%d", result, detailCalls, resourceCalls)
+				}
+				warning := result.Warnings[0]
+				if warning.Operation != "event_scope" || warning.EventARN != "event" || warning.PayerAccountID != "123456789012" || warning.AccountID != "" || !strings.Contains(warning.Message, "event scope is missing") {
+					t.Fatal(warning)
+				}
+				return
+			}
+			if !result.Complete || len(result.Warnings) != 0 || len(result.Events) != 1 || detailCalls != 1 {
+				t.Fatalf("result=%+v details=%d", result, detailCalls)
+			}
+			event := result.Events[0]
+			if event.Scope != string(tc.lookupScope) || event.Description != "Extended Support begins soon." || !event.AccountsComplete {
+				t.Fatal(event)
+			}
+			if tc.withAccounts {
+				if len(event.Accounts) != 1 || event.Accounts[0].AccountID != testAccount || !event.Accounts[0].ResourcesComplete || len(event.Accounts[0].Resources) != 1 || resourceCalls != 1 {
+					t.Fatalf("event=%+v resources=%d", event, resourceCalls)
+				}
+			} else if len(event.Accounts) != 0 || resourceCalls != 0 {
+				t.Fatalf("public event invented affected accounts/resources: %+v", event)
+			}
+		})
+	}
+}
+
 func TestUpcomingLookupFailuresPreserveWarningsAndRequireMatchingDescription(t *testing.T) {
 	for _, failure := range []string{"accounts", "details", "resources", "description-only"} {
 		t.Run(failure, func(t *testing.T) {

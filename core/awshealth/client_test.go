@@ -96,6 +96,51 @@ func TestCollectorsRejectResponsesOutsideRequestedScope(t *testing.T) {
 	}
 }
 
+func TestAffectedAccountsPreservesScopeAcrossPages(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		scopes    [2]ht.EventScopeCode
+		wantScope string
+		wantError string
+	}{
+		{name: "first page only", scopes: [2]ht.EventScopeCode{ht.EventScopeCodePublic, ""}, wantScope: "PUBLIC"},
+		{name: "last page only", scopes: [2]ht.EventScopeCode{"", ht.EventScopeCodePublic}, wantScope: "PUBLIC"},
+		{name: "matching pages", scopes: [2]ht.EventScopeCode{ht.EventScopeCodePublic, ht.EventScopeCodePublic}, wantScope: "PUBLIC"},
+		{name: "missing on all pages"},
+		{name: "conflicting pages", scopes: [2]ht.EventScopeCode{ht.EventScopeCodePublic, ht.EventScopeCodeAccountSpecific}, wantError: "conflicting event scopes"},
+		{name: "invalid event", scopes: [2]ht.EventScopeCode{ht.EventScopeCodePublic, ht.EventScopeCodeNone}, wantError: "invalid or no longer available"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client := NewClientWithAPI(fakeAPI{
+				accounts: func(in *health.DescribeAffectedAccountsForOrganizationInput) (*health.DescribeAffectedAccountsForOrganizationOutput, error) {
+					if calls >= len(tc.scopes) || aws.ToString(in.EventArn) != "event" {
+						t.Fatalf("unexpected account lookup: %+v", in)
+					}
+					out := &health.DescribeAffectedAccountsForOrganizationOutput{EventScopeCode: tc.scopes[calls]}
+					calls++
+					if calls == 1 {
+						out.NextToken = aws.String("more")
+					} else if aws.ToString(in.NextToken) != "more" {
+						t.Fatal("missing pagination token")
+					}
+					return out, nil
+				},
+			})
+			accounts, scope, err := client.affectedAccountsWithScope(context.Background(), "event")
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || accounts != nil || scope != "" {
+					t.Fatal(accounts, scope, err)
+				}
+				return
+			}
+			if err != nil || len(accounts) != 0 || scope != tc.wantScope || calls != 2 {
+				t.Fatal(accounts, scope, err, calls)
+			}
+		})
+	}
+}
+
 type healthHTTPClient func(*http.Request) (*http.Response, error)
 
 func (f healthHTTPClient) Do(request *http.Request) (*http.Response, error) { return f(request) }

@@ -158,17 +158,26 @@ func collectEvent(ctx context.Context, client *Client, event Event) (*Event, []W
 	}
 	matchedLifecycle := plannedLifecycleText(event.TypeCode)
 	matchedDescription := false
-	accounts, err := client.AffectedAccounts(ctx, event.ARN)
+	accounts, scope, err := client.affectedAccountsWithScope(ctx, event.ARN)
 	if err != nil {
 		warn("affected_accounts", "", err)
 		return nil, warnings
+	}
+	if event.Scope == "" {
+		event.Scope = scope
 	}
 	event.AccountsComplete = true
 	// Public events have no affected account list and require a null account ID
 	// when requesting their description. Never invent an affected payer account.
 	detailAccounts := accounts
-	if len(accounts) == 0 && event.Scope == "PUBLIC" {
-		detailAccounts = []string{""}
+	if len(accounts) == 0 {
+		switch event.Scope {
+		case "PUBLIC":
+			detailAccounts = []string{""}
+		case "":
+			warn("event_scope", "", fmt.Errorf("event scope is missing and no affected accounts were returned"))
+			return nil, warnings
+		}
 	}
 	for _, id := range detailAccounts {
 		account := AffectedAccount{AccountID: id, Resources: []Resource{}}
