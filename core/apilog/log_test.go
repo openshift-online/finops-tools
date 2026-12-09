@@ -7,14 +7,6 @@ import (
 	"testing"
 )
 
-func TestLogOffByDefault(t *testing.T) {
-	var buf bytes.Buffer
-	Log(context.Background(), "Organizations.DescribeAccount account=123456789012")
-	if buf.Len() != 0 {
-		t.Fatalf("expected no output without logger, got %q", buf.String())
-	}
-}
-
 func TestLogIgnoresEmptyLine(t *testing.T) {
 	var buf bytes.Buffer
 	ctx := WithLog(context.Background(), func(line string) {

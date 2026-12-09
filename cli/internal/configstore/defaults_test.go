@@ -113,6 +113,13 @@ func TestSetDefaultCostDays(t *testing.T) {
 	if err := SetDefault(path, "cost.days", "7"); err != nil {
 		t.Fatal(err)
 	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := cfg.Default("cost.days"); !ok || got != "7" {
+		t.Fatalf("persisted cost.days = %q, present = %v; want 7", got, ok)
+	}
 }
 
 func TestSetDefaultRejectsInvalidCostDays(t *testing.T) {

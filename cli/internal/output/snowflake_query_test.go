@@ -2,6 +2,7 @@ package output
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,16 +63,31 @@ func TestWriteSnowflakeQueryPrettyEmptyRowsShowsColumns(t *testing.T) {
 
 func TestWriteSnowflakeQueryPrettyNullCell(t *testing.T) {
 	result := coresnowflake.QueryResult{
-		Columns: []string{"A"},
-		Rows:    [][]string{{""}},
+		Columns: []string{"BEFORE", "EMPTY", "AFTER"},
+		Rows:    [][]string{{"before-value", "", "after-value"}},
 	}
 	var buf strings.Builder
 	if err := WriteSnowflakeQueryResult(&buf, FormatPrettyPrint, result); err != nil {
 		t.Fatal(err)
 	}
 	out := stripANSI(buf.String())
-	if !strings.Contains(out, "-") {
-		t.Fatalf("expected placeholder for empty cell, got:\n%s", out)
+	var dataRows [][]string
+	for _, line := range strings.Split(out, "\n") {
+		cells := strings.Split(line, "|")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(cells[i])
+		}
+		// Locate the data row so header separator dashes cannot satisfy the assertion.
+		if cells[0] == "before-value" {
+			dataRows = append(dataRows, cells)
+		}
+	}
+	if len(dataRows) != 1 {
+		t.Fatalf("got %d matching data rows, want 1:\n%s", len(dataRows), out)
+	}
+	want := []string{"before-value", "-", "after-value"}
+	if !slices.Equal(dataRows[0], want) {
+		t.Fatalf("data row = %q, want %q:\n%s", dataRows[0], want, out)
 	}
 }
 

@@ -3,6 +3,7 @@ package cmd
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/openshift-online/finops-tools/core/cost"
@@ -99,13 +100,24 @@ func TestBuildExecSummaryTargetsPayerOnly(t *testing.T) {
 	}
 }
 
-// TestReportCreateHelpShowsExecSummary guards the template registration end to end.
+// TestReportCreateHelpShowsExecSummary ensures the template is discoverable in CLI help.
 func TestReportCreateHelpShowsExecSummary(t *testing.T) {
+	previousOut := reportCreateCmd.OutOrStdout()
+	previousErr := reportCreateCmd.ErrOrStderr()
+	t.Cleanup(func() {
+		reportCreateCmd.SetOut(previousOut)
+		reportCreateCmd.SetErr(previousErr)
+	})
+
 	var out bytes.Buffer
 	reportCreateCmd.SetOut(&out)
 	reportCreateCmd.SetErr(&out)
 	if err := reportCreateCmd.Help(); err != nil {
 		t.Fatal(err)
+	}
+	const want = "finops report create exec-summary --payer rh-control"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("help missing %q:\n%s", want, out.String())
 	}
 }
 

@@ -6,8 +6,9 @@ import (
 	"testing"
 	"time"
 
-	corereport "github.com/openshift-online/finops-tools/core/report"
+	"github.com/PuerkitoBio/goquery"
 	"github.com/openshift-online/finops-tools/core/cost"
+	corereport "github.com/openshift-online/finops-tools/core/report"
 )
 
 func TestRenderCostsHTMLDailyChart(t *testing.T) {
@@ -28,16 +29,26 @@ func TestRenderCostsHTMLDailyChart(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	for _, want := range []string{
-		`<svg class="daily-chart"`,
-		`<polyline class="chart-line"`,
-		"2026-05-23",
-		"2026-05-24",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output missing %q", want)
-		}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
 	}
+	chart := doc.Find("svg.daily-chart")
+	if chart.Length() != 1 {
+		t.Fatalf("got %d daily charts in report, want 1", chart.Length())
+	}
+	svg, err := goquery.OuterHtml(chart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// On a 0..40 scale, 30 is 57 pixels below the top and 40 is at the top.
+	assertDailyChartGeometry(t, svg, []dailyChartTestMarker{
+		{78, 77, "2026-05-23: USD 30.00"},
+		{876, 20, "2026-05-24: USD 40.00"},
+	}, []dailyChartTestLabel{
+		{78, 276, "2026-05-23"},
+		{876, 276, "2026-05-24"},
+	})
 	if strings.Contains(out, "chart.js") || strings.Contains(out, "dailyChart") {
 		t.Error("expected embedded SVG chart, not Chart.js canvas")
 	}

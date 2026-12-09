@@ -45,6 +45,7 @@ Example:
   finops report create costs --payer rh-control -o all-members.html
   finops report create costs --payer rh-control,osd-staging-1 -o all-payers.html
   finops report create costs --payer rh-control --tag env=prod -o prod.html
+  finops report create exec-summary --payer rh-control -o exec-summary.html
   finops report create hcp-hierarchy --snowflake-alias rhsandbox -o hcp-hierarchy.html`,
 	Args: cobra.ExactArgs(1),
 	PreRunE: func(cmd *cobra.Command, args []string) error {
