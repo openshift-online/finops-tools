@@ -23,7 +23,6 @@ func StaticChecks(doc []byte) []string {
 	violations = append(violations, checkCharsetInFirst1KB(doc)...)
 	violations = append(violations, checkMarkup(doc)...)
 	violations = append(violations, checkSQLInMarkup(doc)...)
-	violations = append(violations, checkSecondYAxis(doc)...)
 	return violations
 }
 
@@ -51,24 +50,20 @@ func checkSQLInMarkup(doc []byte) []string {
 	return nil
 }
 
-// checkSecondYAxis verifies there is no second y-axis anywhere (R-4.14). A
-// second axis requires the reader to hold two scales in memory and is banned.
-func checkSecondYAxis(doc []byte) []string {
-	if regexp.MustCompile(`(?i)y2Axis|secondAxis|axis-right`).Match(doc) {
-		return []string{"R-4.14: document contains a second y-axis"}
-	}
-	return nil
-}
-
-// checkMarkup checks actual elements and attributes, not HTML-like text in
-// comments, the vendored stylesheet, or the JSON data island.
+// checkMarkup checks the report as HTML tokens. The second-axis rule scans
+// markup and code, but skips JSON script contents because they are report data.
 func checkMarkup(doc []byte) []string {
 	var checks markupChecks
 	z := html.NewTokenizer(bytes.NewReader(doc))
 	for {
-		switch tt := z.Next(); tt {
-		case html.ErrorToken:
+		tt := z.Next()
+		if tt == html.ErrorToken {
 			return checks.violations()
+		}
+		if !checks.secondYAxis && (tt != html.TextToken || !checks.inJSONScript) {
+			checks.secondYAxis = secondYAxisRE.Match(z.Raw())
+		}
+		switch tt {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			checks.startTag(z, tt)
 		case html.EndTagToken:
@@ -85,6 +80,8 @@ type markupChecks struct {
 	scriptCount      int
 	titleOnWhy       bool
 	invalidAmber     bool
+	inJSONScript     bool
+	secondYAxis      bool
 	stack            []amberElement
 }
 
@@ -96,7 +93,8 @@ type amberElement struct {
 func (c *markupChecks) startTag(z *html.Tokenizer, tt html.TokenType) {
 	name, more := z.TagName() // HTML tag and attribute names are lowercased by the tokenizer.
 	tag := string(name)
-	var nonJavaScript, title, why, allowedAmber, usesAmber bool
+	var scriptType string
+	var title, why, allowedAmber, usesAmber bool
 	if len(c.stack) > 0 {
 		allowedAmber = c.stack[len(c.stack)-1].allowed
 	}
@@ -110,7 +108,7 @@ func (c *markupChecks) startTag(z *html.Tokenizer, tt html.TokenType) {
 			}
 		case "type":
 			if tag == "script" {
-				nonJavaScript = !isJavaScriptType(string(val))
+				scriptType = strings.ToLower(strings.TrimSpace(string(val)))
 			}
 		case "title":
 			title = true
@@ -144,13 +142,19 @@ func (c *markupChecks) startTag(z *html.Tokenizer, tt html.TokenType) {
 	case "style":
 		c.styleCount++
 	case "script":
-		if !nonJavaScript {
+		switch scriptType {
+		case "application/json":
+			c.inJSONScript = true
+		case "", "text/javascript", "application/javascript", "module":
 			c.scriptCount++
 		}
 	}
 }
 
 func (c *markupChecks) endTag(tag string) {
+	if tag == "script" {
+		c.inJSONScript = false
+	}
 	for i := len(c.stack) - 1; i >= 0; i-- {
 		if c.stack[i].name == tag {
 			c.stack = c.stack[:i]
@@ -179,20 +183,16 @@ func (c *markupChecks) violations() []string {
 	if c.invalidAmber {
 		violations = append(violations, "R-4.2a/R-4.4: amber appears outside the banner and status chips")
 	}
+	if c.secondYAxis {
+		violations = append(violations, "R-4.14: document contains a second y-axis")
+	}
 	return violations
 }
 
-func isJavaScriptType(t string) bool {
-	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "", "text/javascript", "application/javascript", "module":
-		return true
-	}
-	return false
-}
-
 var (
-	remoteURLRE = regexp.MustCompile(`(?i)^(?:https?:)?//`)
-	amberWordRE = regexp.MustCompile(`(?i)\bamber\b`)
+	remoteURLRE   = regexp.MustCompile(`(?i)^(?:https?:)?//`)
+	amberWordRE   = regexp.MustCompile(`(?i)\bamber\b`)
+	secondYAxisRE = regexp.MustCompile(`(?i)y2Axis|secondAxis|axis-right`)
 	// A var() inside rgb(), unlike a numeric first component, is not a literal.
 	rawColourRE = regexp.MustCompile(`(?i)#[0-9a-f]{3,8}\b|rgba?\([[:space:]]*[0-9][^)]*\)`)
 )

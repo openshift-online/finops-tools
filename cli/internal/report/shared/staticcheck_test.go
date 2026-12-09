@@ -71,8 +71,13 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 			contains: "raw colour",
 		},
 		{
-			name:     "second y-axis",
+			name:     "second y-axis in chart markup",
 			doc:      `<div class="chart" data-axis-right="true">`,
+			contains: "second y-axis",
+		},
+		{
+			name:     "second y-axis in behavior code after a JSON island",
+			doc:      `<script type="application/json">{"label":"primary axis"}</script><script>const y2Axis = true;</script>`,
 			contains: "second y-axis",
 		},
 		{
@@ -311,11 +316,11 @@ func TestStaticChecksAllowsJSONDataIsland(t *testing.T) {
 }
 
 // TestStaticChecksPassScriptShapedSourceData verifies that markup-like text in
-// the source data island is neither counted as an element nor checked as an
-// attribute. The ID-shaped text also must not conflict with the actual panel.
+// the source data island is not treated as chart markup or behavior code.
+// The ID-shaped text also must not conflict with the actual panel.
 func TestStaticChecksPassScriptShapedSourceData(t *testing.T) {
 	r := singlePanelReport()
-	r.SourceJSON = `{"service":"<script>","alias":"<style>","note":"<img id='panel-all' src='//example.com' style='color:#ff0000'>"}`
+	r.SourceJSON = `{"service":"<script>","alias":"<style>","chartLabel":"axis-right","note":"<img id='panel-all' src='//example.com' style='color:#ff0000'>"}`
 
 	var buf bytes.Buffer
 	if err := Render(&buf, r); err != nil {
