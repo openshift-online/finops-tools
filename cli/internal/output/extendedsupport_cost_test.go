@@ -32,6 +32,7 @@ func supportCostFixture() extendedsupport.CostResult {
 }
 
 func TestExtendedSupportCostOutputPreservesUnknownAvoidableAmounts(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	r := supportCostFixture()
 	for _, format := range []Format{FormatJSON, FormatCSV, FormatPrettyPrint} {
 		t.Run(string(format), func(t *testing.T) {

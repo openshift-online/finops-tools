@@ -11,6 +11,7 @@ import (
 )
 
 func TestUpcomingOwnerOutputKeepsEventsAccountsAndResources(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	result := upcomingFixture()
 	result.OwnersIncluded = true
 	result.Events[0].Accounts[0].OwnerEmail = "jdoe@redhat.com"
@@ -81,6 +82,7 @@ func TestUpcomingOwnerOutputPreservesMissingOwnersAndEmptyAccounts(t *testing.T)
 }
 
 func TestUpcomingOwnerOutputSanitizesOwnerFields(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	result := upcomingFixture()
 	result.OwnersIncluded = true
 	result.Events[0].Accounts[0].OwnerEmail = "\x1b[31mjdoe@redhat.com\x1b[0m"

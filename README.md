@@ -802,15 +802,17 @@ finops extended-support list --payer rh-control --services rds,eks
 finops extended-support list --payer rh-control --regions us-east-1,us-west-2
 ```
 
-Add `--owner` to show each selected account's operations contact alongside accounts,
-resources, and charges. It reuses the same `GetOperationsContactEmail` lookup and
+Add `--owner` to show the operations contact for accounts with Extended Support
+findings, alongside their resources and charges. Contact information does not cause
+accounts without findings to appear in the findings tables.
+It reuses the same `GetOperationsContactEmail` lookup and
 fallback resolver as `upcoming --owner`: when no operations contact is configured,
 the raw Organizations `owner` tag is shown without an added email domain, with an
 asterisk and the note "No operations contact; using account owner tag."
-Each selected account is looked up once after scan retries and cost collection,
-including accounts with no findings or failed scans. Payer/direct-account credentials
-are loaded once per source; contact lookup adds no member-role assumptions and uses
-at most five workers, also bounded by `--workers`. The caller needs
+Each selected account is looked up once after scan retries and cost collection.
+Payer/direct-account credentials are loaded once per source; contact lookup adds no
+member-role assumptions and uses at most five workers, also bounded by `--workers`.
+The caller needs
 `account:GetAlternateContact`, Account Management trusted access for central member
 lookup, and `organizations:ListTagsForResource` for fallback. Contact or credential
 failures retain resources and charges, display `Unknown`, and produce warnings.

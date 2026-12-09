@@ -25,6 +25,7 @@ func upcomingFixture() awshealth.Result {
 }
 
 func TestUpcomingLifecycleOutputPreservesHierarchyAndResourceIdentifiers(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	result := upcomingFixture()
 	result.LookaheadDays = 90
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
@@ -97,6 +98,7 @@ func TestUpcomingLifecycleIncompleteAndEmptyAccountsRemainVisibleInEveryFormat(t
 }
 
 func TestUpcomingLifecycleEmptyAndSanitizedOutput(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	var buf bytes.Buffer
 	result := awshealth.Result{Complete: true, Events: []awshealth.Event{}}
 	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil || !strings.Contains(buf.String(), "No matching upcoming") {

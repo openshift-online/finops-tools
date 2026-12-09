@@ -12,6 +12,7 @@ import (
 )
 
 func TestExtendedSupportOwnersKeepCostsResourcesAndFallbackNotes(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	const note = "No operations contact; using account owner tag."
 	result := fixtureExtendedSupportResult()
 	for _, id := range []string{"222222222222", "333333333333"} {
@@ -93,6 +94,7 @@ func TestExtendedSupportOwnersAbsentUnlessRequested(t *testing.T) {
 }
 
 func TestExtendedSupportOwnerWarningsWithoutResourcesAndSanitization(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	result := extendedsupport.Result{Summary: extendedsupport.Summary{
 		OwnersIncluded: true,
 		AccountOwners: map[string]accountreview.OwnerContact{"111111111111": {
