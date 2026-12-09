@@ -9,6 +9,8 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+
+	"golang.org/x/net/html"
 )
 
 //go:embed templates/*.html
@@ -56,14 +58,12 @@ func parseTemplates() *template.Template {
 	return set
 }
 
-// renderPartial executes the named partial against its view model and returns
-// its markup. It backs the {{partial .Partial .VM}} call in band.html, which
-// is the section-dispatch loop R-2.7 describes: Go templates require a
-// constant name in {{template}}, so the dispatch is a function instead.
-//
-// The partial escapes its own data as it renders; the result is marked HTML so
-// the band does not escape the markup a second time.
-func renderPartial(name string, vm any) (template.HTML, error) {
+// renderPartial executes the named partial with its section anchor and typed
+// view model. The anchor lets a reused partial namespace its own IDs. Go
+// templates require a constant name in {{template}}, so dispatch is a function.
+// The partial escapes its own data; marking the result HTML avoids escaping it
+// twice.
+func renderPartial(name, anchorID string, vm any) (template.HTML, error) {
 	if name == "" {
 		return "", nil
 	}
@@ -74,7 +74,7 @@ func renderPartial(name string, vm any) (template.HTML, error) {
 		return "", fmt.Errorf("undefined partial %q (R-2.5)", name)
 	}
 	var buf bytes.Buffer
-	if err := t.Execute(&buf, vm); err != nil {
+	if err := t.Execute(&buf, partialContext{AnchorID: anchorID, VM: vm}); err != nil {
 		return "", fmt.Errorf("partial %q: %w", name, err)
 	}
 	return template.HTML(buf.String()), nil //nolint:gosec // the partial escaped its own data
@@ -112,6 +112,16 @@ type shellVM struct {
 type bandVM struct {
 	Section
 	AnchorID string
+}
+
+// partialContext carries the enclosing section anchor and partial-specific data.
+type partialContext struct {
+	AnchorID string
+	VM       any
+}
+
+func (b bandVM) Context() partialContext {
+	return partialContext{AnchorID: b.AnchorID, VM: b}
 }
 
 // panelVM is one scope's panel: the tab that controls it and its bands.
@@ -245,9 +255,9 @@ func escapeSourceJSON(j string) template.JS {
 
 // Render writes the report as one self-contained HTML document (R-3.1).
 //
-// It validates first and returns Validate's error unrendered, and it buffers
-// the document so a failure part-way through writes nothing to w: a truncated
-// report that looks whole is worse than no report.
+// It validates the model first, then checks the buffered document for duplicate
+// IDs (including IDs emitted by partials), without writing incomplete or invalid
+// output to w.
 func Render(w io.Writer, r Report) error {
 	if err := Validate(r); err != nil {
 		return err
@@ -256,6 +266,36 @@ func Render(w io.Writer, r Report) error {
 	if err := templates.ExecuteTemplate(&buf, "layout", newShellVM(r)); err != nil {
 		return fmt.Errorf("render %q: %w", r.Slug, err)
 	}
+	if err := checkRenderedIDs(buf.Bytes()); err != nil {
+		return fmt.Errorf("render %q: %w", r.Slug, err)
+	}
 	_, err := w.Write(buf.Bytes())
 	return err
+}
+
+// checkRenderedIDs sees the IDs templates actually emit, including IDs that
+// depend on a partial's data, rather than maintaining a parallel list of them.
+func checkRenderedIDs(doc []byte) error {
+	seen := make(map[string]struct{})
+	z := html.NewTokenizer(bytes.NewReader(doc))
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return nil // The byte reader has reached EOF.
+		case html.StartTagToken, html.SelfClosingTagToken:
+			_, more := z.TagName()
+			for more {
+				var key, val []byte
+				key, val, more = z.TagAttr()
+				if !bytes.Equal(key, []byte("id")) {
+					continue
+				}
+				if _, dup := seen[string(val)]; dup {
+					return fmt.Errorf("duplicate generated id %q", val)
+				}
+				seen[string(val)] = struct{}{}
+				break
+			}
+		}
+	}
 }

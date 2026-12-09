@@ -299,6 +299,34 @@ func TestPartialDispatchRendersTheNamedTemplate(t *testing.T) {
 	}
 }
 
+func TestRenderRejectsDuplicatePartialIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"partial collides with a panel", []string{"panel-stg"}},
+		{"partial collides with its enclosing band", []string{"prod-s-account"}},
+		{"partials in different scopes collide", []string{"s-inner", "s-inner"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := twoPanelReport()
+			for i, id := range tc.ids {
+				s := &r.Panels[i].Sections[0]
+				s.Partial = "band"
+				s.VM = bandVM{Section: Section{Title: "Inner heading"}, AnchorID: id}
+			}
+			var buf bytes.Buffer
+			err := Render(&buf, r)
+			if want := `duplicate generated id "` + tc.ids[0] + `"`; err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Render error = %v, want %q", err, want)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("Render wrote %d bytes for a report with duplicate IDs, want 0", buf.Len())
+			}
+		})
+	}
+}
+
 // TestEveryPartialHasATest enumerates the parsed template set. A template file
 // added without a view model and a test shows up here as a failure rather than
 // as an unrendered section.

@@ -87,6 +87,16 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 			contains: "amber",
 		},
 		{
+			name:     "amber-styled sibling after mixed-case chip tags",
+			doc:      `<div class="chip-open">Open</DIV><div style="color:var(--amber)">Other</div>`,
+			contains: "amber",
+		},
+		{
+			name:     "amber-styled sibling after uppercase void chip",
+			doc:      `<IMG class="chip-open"><div style="color:var(--amber)">Other</div>`,
+			contains: "amber",
+		},
+		{
 			// data-class is not class: the hyphen must not let a
 			// data attribute count as a chip.
 			name:     "data-class attribute impersonating a chip",
@@ -133,8 +143,8 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 
 // TestStaticChecksPassCleanReport renders a representative report through
 // Render and asserts StaticChecks returns an empty slice. This is the case
-// that fails if the strip is implemented wrong, because the vendored
-// stylesheet contains both a raw rgba() and two amber references.
+// that fails if the checker reads CSS from the vendored stylesheet, which
+// contains both a raw rgba() and two amber references.
 func TestStaticChecksPassCleanReport(t *testing.T) {
 	// Build a minimal valid report
 	r := Report{
@@ -174,8 +184,8 @@ func TestStaticChecksPassCleanReport(t *testing.T) {
 
 // TestStaticChecksSeeThroughToMarkup verifies that a document carrying the
 // real vendored stylesheet plus a raw colour in markup yields exactly one
-// violation. A strip that silently swallowed the markup too would pass
-// TestStaticChecksPassCleanReport while checking nothing at all.
+// violation. A checker that silently skips the markup could pass the clean
+// report test while checking nothing at all.
 func TestStaticChecksSeeThroughToMarkup(t *testing.T) {
 	// Build a minimal valid report to get the stylesheet
 	r := Report{
@@ -234,21 +244,21 @@ func TestStaticChecksAllowsAmberInProvenanceAndChips(t *testing.T) {
 	}{
 		{
 			name: "amber in provenance",
-			doc:  `<div class="provenance"><style>:root{--amber:#f90} .provenance{color:var(--amber)}</style></div>`,
+			doc:  `<div class="provenance" style="color:var(--amber)">notice</div>`,
 		},
 		{
 			name: "amber in chip-open",
-			doc:  `<div class="chip-open"><style>:root{--amber:#f90} .chip-open{border:1px solid var(--amber)}</style></div>`,
+			doc:  `<div class="chip-open" style="color:var(--amber)">open</div>`,
 		},
 		{
 			name: "amber in chip-closed",
-			doc:  `<div class="chip-closed"><style>:root{--amber:#f90} .chip-closed{background:var(--amber)}</style></div>`,
+			doc:  `<div class="chip-closed" style="color:var(--amber)">closed</div>`,
 		},
 		{
 			// A chip token is recognised anywhere in the class list,
 			// not only at its start.
 			name: "amber in an element with other classes before the chip",
-			doc:  `<div class="metric chip-open"><style>:root{--amber:#f90} .chip-open{border:1px solid var(--amber)}</style></div>`,
+			doc:  `<div class="metric chip-open" style="color:var(--amber)">open</div>`,
 		},
 		{
 			// data-class is not class; it cannot colour anything.
@@ -287,6 +297,7 @@ func TestStaticChecksAllowsAmberInProvenanceAndChips(t *testing.T) {
 func TestStaticChecksAllowsJSONDataIsland(t *testing.T) {
 	docs := []string{
 		`<script>console.log('behavior')</script><script type="application/json" id="source-data">{"x":1}</script>`,
+		`<script>console.log('behavior')</script><SCRIPT TYPE='application/json'>{"x":1}</SCRIPT>`,
 		// Script-shaped text inside the island is report data, not an element.
 		`<script>console.log('behavior')</script><script type="application/json" id="source-data">{"service":"<script>"}</script>`,
 	}
@@ -299,13 +310,12 @@ func TestStaticChecksAllowsJSONDataIsland(t *testing.T) {
 	}
 }
 
-// TestStaticChecksPassScriptShapedSourceData covers the rendered case: report
-// data can carry the literal string "<script>", safely embedded in the JSON
-// data island, and the element counts must not read it as a second behaviour
-// script.
+// TestStaticChecksPassScriptShapedSourceData verifies that markup-like text in
+// the source data island is neither counted as an element nor checked as an
+// attribute. The ID-shaped text also must not conflict with the actual panel.
 func TestStaticChecksPassScriptShapedSourceData(t *testing.T) {
 	r := singlePanelReport()
-	r.SourceJSON = `{"service":"<script>","alias":"<style>"}`
+	r.SourceJSON = `{"service":"<script>","alias":"<style>","note":"<img id='panel-all' src='//example.com' style='color:#ff0000'>"}`
 
 	var buf bytes.Buffer
 	if err := Render(&buf, r); err != nil {
@@ -335,10 +345,8 @@ func TestStaticChecksAllowLocalReferences(t *testing.T) {
 	}
 }
 
-// TestStaticChecksDoNotMutateInput verifies the strip builds its replacements
-// in fresh storage. The callbacks receive subslices of the caller's bytes, so
-// appending the closing tag to a match would overwrite the caller's document
-// in place.
+// TestStaticChecksDoNotMutateInput verifies the report bytes remain reusable
+// after checking them.
 func TestStaticChecksDoNotMutateInput(t *testing.T) {
 	doc := []byte(`<style>body{color:red}</style><script>console.log("hello world")</script><p>text</p>`)
 	want := string(doc)
@@ -375,6 +383,14 @@ func TestRawColourDoesNotFireOnOrdinaryText(t *testing.T) {
 		{
 			name: "hex in class name",
 			doc:  `<div class="item-#ff00aa">content</div>`,
+		},
+		{
+			name: "colour literals in data attributes",
+			doc:  `<span data-style="color:#ff0000" data-color="#112233" data-fill="rgb(1,2,3)">context</span>`,
+		},
+		{
+			name: "token-based RGB in a style attribute",
+			doc:  `<span style="color:rgb(var(--accent-rgb) / .5)">context</span>`,
 		},
 	}
 

@@ -8,12 +8,14 @@ shell has to be renderable before the first module partial exists.
 The anchor id is computed in Go (sectionAnchorID), never here: the contents
 rail has to point at the same string and the two cannot be allowed to drift.
 */ -}}
+{{- with .VM -}}
 <section class="band" id="{{.AnchorID}}">
         <header><h2>{{.Title}}</h2>{{if .Note}}<span class="hnote">{{.Note}}</span>{{end}}</header>
 {{- if .Lede}}
         <p class="lede">{{.Lede}}</p>
 {{- end}}
 {{- if .Partial}}
-{{partial .Partial .VM}}
+{{partial .Partial .AnchorID .VM}}
 {{- end}}
       </section>
+{{end -}}

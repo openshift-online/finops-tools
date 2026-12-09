@@ -6,7 +6,7 @@ Document order is masthead → provenance → scope strip → contents rail + ma
 
 The scope axis appears twice and the section axis once: panels become the tab
 strip, panels become the panels, and every section is dispatched through
-band.html's {{partial .Partial .VM}} (R-2.7). The remaining ranges walk flat
+band.html's {{partial .Partial .AnchorID .VM}} (R-2.7). The remaining ranges walk flat
 lists of strings — metadata pairs, rail links, footnotes — and dispatch
 nothing.
 
@@ -66,7 +66,7 @@ non-executable application/json island and is omitted when there is no data.
     </nav>
     <main>
 {{- range .Shared}}
-      {{template "band" .}}
+      {{template "band" .Context}}
 {{- end}}
 {{- range .Panels}}
       <div class="scope-panel" id="{{.ID}}" data-scope="{{.Scope.ID}}"{{if $.Multi}} role="tabpanel" aria-labelledby="{{.TabID}}"{{end}}>
@@ -74,7 +74,7 @@ non-executable application/json island and is omitted when there is no data.
         <h2 class="scopehead">{{.Scope.Label}}</h2>
 {{- end}}
 {{- range .Bands}}
-      {{template "band" .}}
+      {{template "band" .Context}}
 {{- end}}
       </div>
 {{- end}}

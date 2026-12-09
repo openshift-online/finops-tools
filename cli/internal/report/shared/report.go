@@ -153,9 +153,8 @@ func Validate(r Report) error {
 	// anchors can collide ("prod" + "s-account" vs "prod-s" + "account"), and
 	// a generated anchor can match an id the shell reserves for itself
 	// ("source-data", "panel-all"). Collect the complete set the render will
-	// emit — under the same conditions layout.html emits it — and reject any
-	// collision before Render writes a document with duplicate ids, which
-	// break the contents rail, aria-controls and getElementById.
+	// emit directly — under the same conditions layout.html emits it. Render
+	// also checks the buffered markup for IDs emitted by partial templates.
 	multi := len(r.Panels) > 1
 	ids := make(map[string]string) // generated id -> first place it comes from
 	addID := func(id, where string) {
