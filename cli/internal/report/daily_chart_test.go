@@ -28,7 +28,7 @@ func TestDailyChartSVG(t *testing.T) {
 		{876, 276, "2026-05-24"},
 	})
 	// SVG y coordinates increase downward: the largest cost must be highest.
-	if !(markers[1].Y < markers[2].Y && markers[2].Y < markers[0].Y) {
+	if markers[1].Y >= markers[2].Y || markers[2].Y >= markers[0].Y {
 		t.Errorf("costs 30, 20, 10 should appear from highest to lowest, got %v", markers)
 	}
 }
