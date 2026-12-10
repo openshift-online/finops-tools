@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
+	"unicode"
 )
 
 // Comparison carries a delta and its formatted representation. Direction is
@@ -71,21 +73,21 @@ type Panel struct {
 
 // Report is the top-level view model for the HTML render layer.
 type Report struct {
-	Org        string     // "Cloud Financial Operations"
+	Org        string // "Cloud Financial Operations"
 	Title      string
-	Slug       string     // export filename stem, e.g. "costs" (R-7.11)
-	Month      string     // "2026-07", for export filenames (R-7.11)
+	Slug       string // export filename stem, e.g. "costs" (R-7.11)
+	Month      string // "2026-07", for export filenames (R-7.11)
 	Meta       []MetaPair
-	Provenance *Banner    // nil for a production run; omitted entirely, never empty
-	Shared     []Section  // sections that do not vary by scope (R-2.9)
+	Provenance *Banner   // nil for a production run; omitted entirely, never empty
+	Shared     []Section // sections that do not vary by scope (R-2.9)
 	Panels     []Panel
 	Footnotes  []string
-	SourceJSON string     // the core struct marshalled once, for the JSON export (R-7.3)
+	SourceJSON string // the core struct marshalled once, for the JSON export (R-7.3)
 }
 
-// Validate reports every structural violation it can see, as a joined error.
-// At this task it checks shape only; Task 4 adds the partial-name check once
-// a parsed template set exists, and Task 9 adds the figure and series checks.
+// Validate reports every structural violation it can see, as a joined error:
+// the shape of the panels, scopes and sections, and the existence of every
+// partial a section names. Task 9 adds the figure and series checks.
 func Validate(r Report) error {
 	var errs []error
 
@@ -99,6 +101,24 @@ func Validate(r Report) error {
 	allSections := append([]Section{}, r.Shared...)
 	for _, panel := range r.Panels {
 		allSections = append(allSections, panel.Sections...)
+	}
+
+	// A scope ID is structural: the shell interpolates it into the panel
+	// element id ("panel-<scope>") and, when there is more than one panel,
+	// into every section anchor ("<scope>-<section>"). An id that is empty,
+	// repeated or carrying whitespace produces the duplicate and unreachable
+	// anchors the namespacing rule exists to prevent (R-2.3, R-10.2).
+	seenScopes := make(map[string]bool)
+	for pi, panel := range r.Panels {
+		switch id := panel.Scope.ID; {
+		case id == "":
+			errs = append(errs, fmt.Errorf("panel %d scope %q has empty ID", pi, panel.Scope.Label))
+		case strings.ContainsFunc(id, unicode.IsSpace):
+			errs = append(errs, fmt.Errorf("panel %d scope ID %q contains whitespace", pi, id))
+		case seenScopes[id]:
+			errs = append(errs, fmt.Errorf("panel %d has duplicate scope ID %q", pi, id))
+		}
+		seenScopes[panel.Scope.ID] = true
 	}
 
 	// Track IDs within each panel to detect duplicates.
@@ -127,12 +147,69 @@ func Validate(r Report) error {
 		seen[s.ID] = true
 	}
 
+	// Every id the shell writes must be unique document-wide (R-2.3, R-10.2).
+	// The per-group checks above cannot see across groups: a shared section
+	// and a single-scope panel section can share an id, scope-prefixed
+	// anchors can collide ("prod" + "s-account" vs "prod-s" + "account"), and
+	// a generated anchor can match an id the shell reserves for itself
+	// ("source-data", "panel-all"). Collect the complete set the render will
+	// emit directly — under the same conditions layout.html emits it. Render
+	// also checks the buffered markup for IDs emitted by partial templates.
+	multi := len(r.Panels) > 1
+	ids := make(map[string]string) // generated id -> first place it comes from
+	addID := func(id, where string) {
+		if id == "" {
+			return // empty ids are reported by the checks above
+		}
+		if prev, dup := ids[id]; dup {
+			errs = append(errs, fmt.Errorf("duplicate generated id %q: %s and %s both produce it", id, prev, where))
+			return
+		}
+		ids[id] = where
+	}
+
+	// Ids the shell reserves for its own elements, on the terms layout.html
+	// renders them: the masthead buttons always, the source-data island only
+	// when there is data, the tab strip only when there is a scope axis.
+	addID("dl-csv", "the CSV export button")
+	addID("dl-json", "the JSON export button")
+	if r.SourceJSON != "" {
+		addID("source-data", "the source-data island")
+	}
+	if multi {
+		addID("scopes", "the scope tab strip")
+	}
+
+	for _, s := range r.Shared {
+		addID(s.ID, fmt.Sprintf("shared section %q", s.ID))
+	}
+	for _, p := range r.Panels {
+		if p.Scope.ID == "" {
+			continue // already reported above
+		}
+		addID("panel-"+p.Scope.ID, fmt.Sprintf("the panel for scope %q", p.Scope.ID))
+		if multi {
+			addID("tab-"+p.Scope.ID, fmt.Sprintf("the tab for scope %q", p.Scope.ID))
+		}
+		for _, s := range p.Sections {
+			addID(sectionAnchorID(p.Scope.ID, s.ID, multi), fmt.Sprintf("section %q in scope %q", s.ID, p.Scope.ID))
+		}
+	}
+
 	// Check all sections for non-struct VMs (R-2.6). A nil VM is allowed
 	// (not every section has a view model), but a non-nil VM must be a
-	// concrete struct — never a map, scalar, slice, or pointer.
+	// concrete struct — never a map, scalar, slice, or pointer. A Partial
+	// must name a template in the parsed set (R-2.5).
 	for _, s := range allSections {
 		if s.VM != nil && reflect.ValueOf(s.VM).Kind() != reflect.Struct {
 			errs = append(errs, fmt.Errorf("section %q VM must be a struct, got %s (R-2.6)", s.ID, reflect.ValueOf(s.VM).Kind()))
+		}
+		// A Partial must name a template in the parsed set (R-2.5). The set
+		// is asked directly, so there is no registry to keep in step with it.
+		// An empty Partial is valid: the band renders its heading and lede
+		// and no body.
+		if s.Partial != "" && templates.Lookup(s.Partial) == nil {
+			errs = append(errs, fmt.Errorf("section %q names undefined partial %q (R-2.5)", s.ID, s.Partial))
 		}
 	}
 

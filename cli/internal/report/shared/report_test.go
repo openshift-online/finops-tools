@@ -112,8 +112,9 @@ func TestCoreStaysClean(t *testing.T) {
 	}
 }
 
-// TestValidate verifies the shape checks that can be done without a template set.
-// Partial-name validation is Task 4's responsibility.
+// TestValidate verifies the shape checks that can be done without a template
+// set, so its sections name no partial. The partial-name check is covered by
+// TestValidateRejectsUnknownPartials in render_test.go.
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -133,10 +134,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-summary",
-								Title:   "Summary",
-								Partial: "section_kpis",
-								VM:      struct{ Label string }{Label: "test"},
+								ID:    "s-summary",
+								Title: "Summary",
+								VM:    struct{ Label string }{Label: "test"},
 							},
 						},
 					},
@@ -156,10 +156,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-bad",
-								Title:   "Bad Section",
-								Partial: "section_table",
-								VM:      map[string]any{"key": "value"},
+								ID:    "s-bad",
+								Title: "Bad Section",
+								VM:    map[string]any{"key": "value"},
 							},
 						},
 					},
@@ -228,10 +227,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "",
-								Title:   "No ID",
-								Partial: "section_kpis",
-								VM:      struct{}{},
+								ID:    "",
+								Title: "No ID",
+								VM:    struct{}{},
 							},
 						},
 					},
@@ -264,16 +262,14 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-dup",
-								Title:   "First",
-								Partial: "section_kpis",
-								VM:      struct{}{},
+								ID:    "s-dup",
+								Title: "First",
+								VM:    struct{}{},
 							},
 							{
-								ID:      "s-dup",
-								Title:   "Second",
-								Partial: "section_table",
-								VM:      struct{}{},
+								ID:    "s-dup",
+								Title: "Second",
+								VM:    struct{}{},
 							},
 						},
 					},
@@ -291,16 +287,14 @@ func TestValidate(t *testing.T) {
 				Month: "2026-11",
 				Shared: []Section{
 					{
-						ID:      "s-shared-dup",
-						Title:   "First Shared",
-						Partial: "section_kpis",
-						VM:      struct{}{},
+						ID:    "s-shared-dup",
+						Title: "First Shared",
+						VM:    struct{}{},
 					},
 					{
-						ID:      "s-shared-dup",
-						Title:   "Second Shared",
-						Partial: "section_table",
-						VM:      struct{}{},
+						ID:    "s-shared-dup",
+						Title: "Second Shared",
+						VM:    struct{}{},
 					},
 				},
 				Panels: []Panel{
@@ -308,10 +302,9 @@ func TestValidate(t *testing.T) {
 						Scope: Scope{ID: "all", Label: "All"},
 						Sections: []Section{
 							{
-								ID:      "s-panel",
-								Title:   "Panel Section",
-								Partial: "section_kpis",
-								VM:      struct{}{},
+								ID:    "s-panel",
+								Title: "Panel Section",
+								VM:    struct{}{},
 							},
 						},
 					},
@@ -319,6 +312,206 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: true,
 			errText: "s-shared-dup",
+		},
+		// A scope ID is structural from Task 4 onwards: the shell interpolates
+		// it into the panel element id ("panel-<scope>") and, when there is
+		// more than one panel, into every section anchor
+		// ("<scope>-<section>"). An id that is empty, repeated or carrying
+		// whitespace produces exactly the duplicate and unreachable anchors
+		// the namespacing rule exists to prevent.
+		{
+			name: "empty scope ID",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "", Label: "Production"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `panel 0 scope "Production"`,
+		},
+		{
+			name: "duplicate scope IDs across panels",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "prod", Label: "Production"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+					{
+						Scope:    Scope{ID: "prod", Label: "Production again"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate scope ID "prod"`,
+		},
+		{
+			name: "scope ID carrying whitespace",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all payers", Label: "All payers"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: "contains whitespace",
+		},
+		{
+			name: "well-formed two-panel report",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "prod", Label: "Production"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+					{
+						Scope:    Scope{ID: "stg", Label: "Staging"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		// Generated ids are checked across groups, not only within them: a
+		// shared section and a single-scope panel section share the document,
+		// scope-prefixed anchors can collide across panels, and the shell
+		// reserves ids of its own (dl-csv, dl-json, source-data, panel-<scope>).
+		{
+			name: "shared and single-scope panel section share an id",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Shared: []Section{
+					{ID: "s-account", Title: "Cost by account"},
+				},
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "s-account", Title: "Cost by account"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "s-account"`,
+		},
+		{
+			name: "scope-prefixed anchors collide across panels",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "prod", Label: "Production"},
+						Sections: []Section{{ID: "s-account", Title: "Cost by account"}},
+					},
+					{
+						Scope:    Scope{ID: "prod-s", Label: "Production again"},
+						Sections: []Section{{ID: "account", Title: "Cost by account"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "prod-s-account"`,
+		},
+		{
+			name: "section id matches the source-data island",
+			report: Report{
+				Org:        "Cloud Financial Operations",
+				Title:      "Test Report",
+				Slug:       "test",
+				Month:      "2026-11",
+				SourceJSON: `{"x":1}`,
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "source-data", Title: "Source"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "source-data"`,
+		},
+		{
+			name: "section anchor matches a panel element id",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "s-a", Title: "A"}},
+					},
+					{
+						Scope:    Scope{ID: "panel", Label: "Panel"},
+						Sections: []Section{{ID: "all", Title: "All"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "panel-all"`,
+		},
+		{
+			name: "section id matches a shell button id",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "dl-csv", Title: "Download"}},
+					},
+				},
+			},
+			wantErr: true,
+			errText: `duplicate generated id "dl-csv"`,
+		},
+		{
+			// The tab strip and its tab ids exist only when there is a scope
+			// axis, so a single-scope report may use "scopes" as a section id.
+			name: "single-scope section id named scopes",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Panels: []Panel{
+					{
+						Scope:    Scope{ID: "all", Label: "All"},
+						Sections: []Section{{ID: "scopes", Title: "Scopes"}},
+					},
+				},
+			},
+			wantErr: false,
 		},
 	}
 
