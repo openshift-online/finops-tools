@@ -7,23 +7,6 @@ import (
 	"testing"
 )
 
-func TestLogCommandOffByDefault(t *testing.T) {
-	var buf bytes.Buffer
-	LogCommand(context.Background(), "klist", "-s")
-	if buf.Len() != 0 {
-		t.Fatalf("expected no output without verbose context, got %q", buf.String())
-	}
-}
-
-func TestLogCommandDoesNotLogWhenWriterNil(t *testing.T) {
-	var buf bytes.Buffer
-	ctx := WithWriter(context.Background(), nil)
-	LogCommand(ctx, "klist", "-s")
-	if buf.Len() != 0 {
-		t.Fatalf("expected no output with nil writer, got %q", buf.String())
-	}
-}
-
 func TestLogCommandWithWriter(t *testing.T) {
 	var buf bytes.Buffer
 	ctx := WithWriter(context.Background(), &buf)

@@ -30,6 +30,9 @@ func TestRenderBarColored(t *testing.T) {
 }
 
 func TestWritePrettyPrintNoANSIInBuffer(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "0")
+	t.Setenv("NO_COLOR", "")
+
 	r := fixtureResult()
 	r.Breakdown = []cost.CostBreakdownItem{
 		{Service: "Amazon EC2", Amount: 90},
@@ -42,9 +45,9 @@ func TestWritePrettyPrintNoANSIInBuffer(t *testing.T) {
 	if err := writePrettyPrint(&buf, r); err != nil {
 		t.Fatal(err)
 	}
-	out := stripANSI(buf.String())
-	if strings.Contains(out, "\033") {
-		t.Fatal("buffer output should not contain escape codes")
+	out := buf.String()
+	if strings.ContainsRune(out, '\x1b') {
+		t.Fatalf("buffer output should not contain escape codes: %q", out)
 	}
 	for _, want := range []string{
 		"Net amortized cost (30 days)",

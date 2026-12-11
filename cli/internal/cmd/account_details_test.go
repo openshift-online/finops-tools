@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -165,18 +167,99 @@ func TestAccountDetailsAfterSummary(t *testing.T) {
 }
 
 func TestWriteAccountDetailsDeliverySummaryCounts(t *testing.T) {
-	var buf strings.Builder
-	err := writeAccountDetailsDeliverySummary(&buf, []accountreview.DeliveryResult{
-		{OwnerEmail: "a@redhat.com", Status: accountreview.StatusPlanned, Reason: "not sent"},
-		{AccountID: "111111111111", Status: accountreview.StatusOwnerNotFound, Reason: "owner tag not found"},
-		{AccountID: "222222222222", Status: accountreview.StatusSkipped, Reason: "role assumption failed"},
-	})
-	if err != nil {
-		t.Fatalf("writeAccountDetailsDeliverySummary() error = %v", err)
+	t.Setenv("NO_COLOR", "1")
+
+	tests := []struct {
+		name                           string
+		statuses                       []accountreview.DeliveryStatus
+		planned, sent, failed, skipped int
+	}{
+		{name: "empty"},
+		{
+			name:     "planned",
+			statuses: []accountreview.DeliveryStatus{accountreview.StatusPlanned},
+			planned:  1,
+		},
+		{
+			name:     "sent",
+			statuses: []accountreview.DeliveryStatus{accountreview.StatusSent},
+			sent:     1,
+		},
+		{
+			name:     "owner not found",
+			statuses: []accountreview.DeliveryStatus{accountreview.StatusOwnerNotFound},
+			failed:   1,
+		},
+		{
+			name:     "invalid owner",
+			statuses: []accountreview.DeliveryStatus{accountreview.StatusInvalidOwner},
+			failed:   1,
+		},
+		{
+			name:     "send failed",
+			statuses: []accountreview.DeliveryStatus{accountreview.StatusSendFailed},
+			failed:   1,
+		},
+		{
+			name:     "skipped",
+			statuses: []accountreview.DeliveryStatus{accountreview.StatusSkipped},
+			skipped:  1,
+		},
+		{
+			name: "planned failed and skipped",
+			statuses: []accountreview.DeliveryStatus{
+				accountreview.StatusPlanned,
+				accountreview.StatusOwnerNotFound,
+				accountreview.StatusSkipped,
+			},
+			planned: 1, failed: 1, skipped: 1,
+		},
+		{
+			name: "mixed with distinct repeated counts",
+			statuses: []accountreview.DeliveryStatus{
+				accountreview.StatusPlanned,
+				accountreview.StatusSent,
+				accountreview.StatusOwnerNotFound,
+				accountreview.StatusSkipped,
+				accountreview.StatusSent,
+				accountreview.StatusInvalidOwner,
+				accountreview.StatusSkipped,
+				accountreview.StatusPlanned,
+				accountreview.StatusSendFailed,
+				accountreview.StatusSkipped,
+				accountreview.StatusSent,
+				accountreview.StatusSendFailed,
+				accountreview.StatusSkipped,
+				accountreview.StatusSkipped,
+			},
+			planned: 2, sent: 3, failed: 4, skipped: 5,
+		},
 	}
-	out := buf.String()
-	if !strings.Contains(out, "Planned") || !strings.Contains(out, "Failed") || !strings.Contains(out, "Skipped") {
-		t.Fatalf("summary output = %q", out)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			results := make([]accountreview.DeliveryResult, len(tc.statuses))
+			for i, status := range tc.statuses {
+				results[i] = accountreview.DeliveryResult{Status: status}
+			}
+			var buf strings.Builder
+			if err := writeAccountDetailsDeliverySummary(&buf, results); err != nil {
+				t.Fatalf("writeAccountDetailsDeliverySummary() error = %v", err)
+			}
+			lines := strings.Split(buf.String(), "\n")
+			for i := range lines {
+				lines[i] = strings.Join(strings.Fields(lines[i]), " ")
+			}
+			for _, want := range []string{
+				fmt.Sprintf("Planned: %d", tc.planned),
+				fmt.Sprintf("Sent: %d", tc.sent),
+				fmt.Sprintf("Failed: %d", tc.failed),
+				fmt.Sprintf("Skipped: %d", tc.skipped),
+			} {
+				if !slices.Contains(lines, want) {
+					t.Errorf("missing summary line %q:\n%s", want, buf.String())
+				}
+			}
+		})
 	}
 }
 
@@ -225,9 +308,14 @@ func TestAccountDetailsFormatFlagAllowsCSV(t *testing.T) {
 	}
 }
 
-func TestAccountReviewBuildHookDefaultsToCore(t *testing.T) {
+func TestAccountReviewBuildHookRejectsMissingTargets(t *testing.T) {
 	if accountReviewBuild == nil {
 		t.Fatal("accountReviewBuild is nil")
+	}
+	_, err := accountReviewBuild(context.Background(), accountreview.BuildInput{})
+	const want = "at least one account target is required"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
 	}
 }
 

@@ -3,6 +3,7 @@ package parallel
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,30 +53,107 @@ func TestForEachPropagatesError(t *testing.T) {
 	}
 }
 
-func TestForEachRespectsWorkerLimit(t *testing.T) {
-	var concurrent int32
-	var maxConcurrent int32
-	err := ForEach(context.Background(), 2, 6, func(ctx context.Context, _ int) error {
-		cur := atomic.AddInt32(&concurrent, 1)
-		for {
-			prev := atomic.LoadInt32(&maxConcurrent)
-			if cur <= prev || atomic.CompareAndSwapInt32(&maxConcurrent, prev, cur) {
-				break
+func TestForEachExecutesEveryIndexExactlyOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		workers, count int
+	}{
+		{"sequential", 1, 7},
+		{"multiple workers", 3, 17},
+		{"default workers", 0, DefaultWorkers + 3},
+		{"more workers than jobs", 20, 7},
+		{"single job", 4, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			visits := make([]atomic.Int32, tc.count)
+			err := ForEach(t.Context(), tc.workers, tc.count,
+				func(_ context.Context, i int) error {
+					if i < 0 || i >= len(visits) {
+						return fmt.Errorf("unexpected job index %d", i)
+					}
+					visits[i].Add(1)
+					return nil
+				})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		select {
-		case <-time.After(10 * time.Millisecond):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		atomic.AddInt32(&concurrent, -1)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+			for i := range visits {
+				if got := visits[i].Load(); got != 1 {
+					t.Errorf("job %d executed %d times, want exactly once", i, got)
+				}
+			}
+		})
 	}
-	if maxConcurrent > 2 {
-		t.Fatalf("max concurrent = %d, want <= 2", maxConcurrent)
+}
+
+func TestForEachRespectsWorkerLimit(t *testing.T) {
+	const workers, jobs = 2, 6
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	started := make(chan struct{}, jobs)
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	var active, completed atomic.Int32
+
+	go func() {
+		done <- ForEach(ctx, workers, jobs, func(ctx context.Context, _ int) error {
+			n := active.Add(1)
+			defer active.Add(-1)
+			if n > workers {
+				return fmt.Errorf("%d active callbacks, limit is %d", n, workers)
+			}
+			select {
+			case started <- struct{}{}:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			select {
+			case <-release:
+				completed.Add(1)
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+
+	// Hold the first two callbacks open so their overlap is established.
+	for range workers {
+		select {
+		case <-started:
+		case err := <-done:
+			t.Fatalf("ForEach returned before workers were released: %v", err)
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for workers to start")
+		}
+	}
+
+	// A short observation window checks that queued work stays blocked.
+	select {
+	case <-started:
+		t.Fatal("another callback started while both workers were occupied")
+	case err := <-done:
+		t.Fatalf("ForEach returned before callbacks were released: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal("timed out while checking the worker limit")
+	}
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for all jobs to finish")
+	}
+	if got := completed.Load(); got != jobs {
+		t.Errorf("completed %d jobs, want %d", got, jobs)
+	}
+	if got := active.Load(); got != 0 {
+		t.Errorf("ForEach returned with %d callbacks still active", got)
 	}
 }
 

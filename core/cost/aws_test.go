@@ -4,6 +4,7 @@ package cost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -25,12 +26,19 @@ func (f *fakeCE) GetCostAndUsage(
 	f.calls++
 	idx := f.calls - 1
 	if idx >= len(f.pages) {
-		return &costexplorer.GetCostAndUsageOutput{}, nil
+		return nil, fmt.Errorf("unexpected GetCostAndUsage call %d: no remaining pages", f.calls)
+	}
+	// Each page must use the continuation token returned by the previous page.
+	wantToken := ""
+	if idx > 0 {
+		wantToken = fmt.Sprintf("cost-page-%d", idx)
+	}
+	if got := aws.ToString(params.NextPageToken); got != wantToken {
+		return nil, fmt.Errorf("GetCostAndUsage call %d: NextPageToken = %q, want %q", f.calls, got, wantToken)
 	}
 	var token *string
 	if idx+1 < len(f.pages) {
-		tok := "next"
-		token = &tok
+		token = aws.String(fmt.Sprintf("cost-page-%d", idx+1))
 	}
 	return &costexplorer.GetCostAndUsageOutput{
 		ResultsByTime: f.pages[idx],
@@ -46,6 +54,7 @@ func TestSumNetAmortizedCost(t *testing.T) {
 					MetricNetAmortized: {Amount: aws.String("10.5"), Unit: aws.String("USD")},
 				}},
 			},
+			{}, // An empty page with a continuation token must not end pagination.
 			{
 				{Total: map[string]types.MetricValue{
 					MetricNetAmortized: {Amount: aws.String("2.25"), Unit: aws.String("USD")},
@@ -68,8 +77,8 @@ func TestSumNetAmortizedCost(t *testing.T) {
 	if currency != "USD" {
 		t.Errorf("currency = %q, want USD", currency)
 	}
-	if ce.calls != 2 {
-		t.Errorf("calls = %d, want 2", ce.calls)
+	if ce.calls != 3 {
+		t.Errorf("calls = %d, want 3", ce.calls)
 	}
 }
 
@@ -329,7 +338,7 @@ func TestFetchAWSNetAmortizedByService(t *testing.T) {
 	ce := &fakeCE{
 		pages: [][]types.ResultByTime{{
 			{Groups: []types.Group{{
-				Keys:    []string{"Amazon S3"},
+				Keys: []string{"Amazon S3"},
 				Metrics: map[string]types.MetricValue{
 					MetricNetAmortized: {Amount: aws.String("25"), Unit: aws.String("USD")},
 				},
@@ -340,8 +349,8 @@ func TestFetchAWSNetAmortizedByService(t *testing.T) {
 	res, err := fetchAWSNetAmortizedWith(context.Background(), CostQuery{
 		Provider: ProviderAWS,
 		Accounts: []AccountTarget{{AccountID: "123456789012", AWSConfig: aws.Config{}}},
-		Range:   LastNDaysRange(30, now),
-		GroupBy: GroupByService,
+		Range:    LastNDaysRange(30, now),
+		GroupBy:  GroupByService,
 	}, fetchAWSOptions{
 		Now:             now,
 		NewCostExplorer: func(aws.Config) CostExplorerAPI { return ce },
@@ -445,7 +454,7 @@ func TestFetchAWSDailyNetAmortizedWith(t *testing.T) {
 	daily, currency, err := fetchAWSDailyNetAmortizedWith(context.Background(), CostQuery{
 		Provider: ProviderAWS,
 		Accounts: []AccountTarget{{AccountID: "123456789012", AWSConfig: aws.Config{}}},
-		Range: LastNDaysRange(30, now),
+		Range:    LastNDaysRange(30, now),
 	}, fetchAWSOptions{
 		Now:             now,
 		NewCostExplorer: func(aws.Config) CostExplorerAPI { return ce },

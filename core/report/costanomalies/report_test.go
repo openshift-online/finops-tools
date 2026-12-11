@@ -21,7 +21,7 @@ type fakeAnomaliesClient struct {
 
 func (f *fakeAnomaliesClient) GetAnomalies(
 	_ context.Context,
-	_ *costexplorer.GetAnomaliesInput,
+	in *costexplorer.GetAnomaliesInput,
 	_ ...func(*costexplorer.Options),
 ) (*costexplorer.GetAnomaliesOutput, error) {
 	if f.err != nil {
@@ -30,12 +30,19 @@ func (f *fakeAnomaliesClient) GetAnomalies(
 	idx := f.callsIdx
 	f.callsIdx++
 	if idx >= len(f.pages) {
-		return &costexplorer.GetAnomaliesOutput{}, nil
+		return nil, fmt.Errorf("unexpected GetAnomalies call %d: no remaining pages", f.callsIdx)
+	}
+	// Each page must use the continuation token returned by the previous page.
+	wantToken := ""
+	if idx > 0 {
+		wantToken = fmt.Sprintf("anomaly-page-%d", idx)
+	}
+	if got := aws.ToString(in.NextPageToken); got != wantToken {
+		return nil, fmt.Errorf("GetAnomalies call %d: NextPageToken = %q, want %q", f.callsIdx, got, wantToken)
 	}
 	var nextToken *string
 	if idx+1 < len(f.pages) {
-		tok := "page2"
-		nextToken = &tok
+		nextToken = aws.String(fmt.Sprintf("anomaly-page-%d", idx+1))
 	}
 	return &costexplorer.GetAnomaliesOutput{
 		Anomalies:     f.pages[idx],
@@ -45,8 +52,8 @@ func (f *fakeAnomaliesClient) GetAnomalies(
 
 func makeAnomaly(id, service, start, end string, impact, actual, expected, pct, score float64, causes []types.RootCause) types.Anomaly {
 	a := types.Anomaly{
-		AnomalyId:      aws.String(id),
-		DimensionValue: aws.String(service),
+		AnomalyId:        aws.String(id),
+		DimensionValue:   aws.String(service),
 		AnomalyStartDate: aws.String(start),
 		AnomalyEndDate:   aws.String(end),
 		AnomalyScore:     &types.AnomalyScore{CurrentScore: score, MaxScore: score},
@@ -131,6 +138,7 @@ func TestBuildWith_Pagination(t *testing.T) {
 	fake := &fakeAnomaliesClient{
 		pages: [][]types.Anomaly{
 			{makeAnomaly("anom-p1", "Amazon EC2", "2026-05-01", "2026-05-02", 500.0, 1000.0, 500.0, 100.0, 0.8, nil)},
+			{}, // An empty page with a continuation token must not end pagination.
 			{makeAnomaly("anom-p2", "Amazon RDS", "2026-05-05", "2026-05-06", 300.0, 600.0, 300.0, 100.0, 0.7, nil)},
 		},
 	}
@@ -140,10 +148,13 @@ func TestBuildWith_Pagination(t *testing.T) {
 		t.Fatalf("buildWith returned error: %v", err)
 	}
 	if len(report.Anomalies) != 2 {
-		t.Errorf("expected 2 anomalies across pages, got %d", len(report.Anomalies))
+		t.Fatalf("expected 2 anomalies across pages, got %d", len(report.Anomalies))
 	}
-	if fake.callsIdx != 2 {
-		t.Errorf("expected 2 API calls for pagination, got %d", fake.callsIdx)
+	if report.Anomalies[0].ID != "anom-p1" || report.Anomalies[1].ID != "anom-p2" {
+		t.Errorf("unexpected anomalies across pages: %+v", report.Anomalies)
+	}
+	if fake.callsIdx != 3 {
+		t.Errorf("expected 3 API calls for pagination, got %d", fake.callsIdx)
 	}
 }
 

@@ -20,13 +20,13 @@ type fakeSavingsPlansClient struct {
 	coverageErr     error
 	utilizationErr  error
 
-	coverageByAccount           map[string]*costexplorer.GetSavingsPlansCoverageOutput
-	coveragePeriodByAccount     map[string]*costexplorer.GetSavingsPlansCoverageOutput
-	coveragePages               []*costexplorer.GetSavingsPlansCoverageOutput
-	coveragePageIdx             int
-	utilizationByAccount        map[string]*costexplorer.GetSavingsPlansUtilizationOutput
-	utilizationPeriodByAccount  map[string]*costexplorer.GetSavingsPlansUtilizationOutput
-	utilizationErrByAccount     map[string]error
+	coverageByAccount             map[string]*costexplorer.GetSavingsPlansCoverageOutput
+	coveragePeriodByAccount       map[string]*costexplorer.GetSavingsPlansCoverageOutput
+	coveragePages                 []*costexplorer.GetSavingsPlansCoverageOutput
+	coveragePageIdx               int
+	utilizationByAccount          map[string]*costexplorer.GetSavingsPlansUtilizationOutput
+	utilizationPeriodByAccount    map[string]*costexplorer.GetSavingsPlansUtilizationOutput
+	utilizationErrByAccount       map[string]error
 	utilizationPeriodErrByAccount map[string]error
 }
 
@@ -38,9 +38,17 @@ func (f *fakeSavingsPlansClient) GetSavingsPlansCoverage(
 	if f.coverageErr != nil {
 		return nil, f.coverageErr
 	}
-	if len(f.coveragePages) > 0 {
+	// The full-period query is separate from the monthly paginated query.
+	if len(f.coveragePages) > 0 && in.Granularity == types.GranularityMonthly {
 		if f.coveragePageIdx >= len(f.coveragePages) {
-			return &costexplorer.GetSavingsPlansCoverageOutput{}, nil
+			return nil, fmt.Errorf("unexpected GetSavingsPlansCoverage call: no remaining pages")
+		}
+		wantToken := ""
+		if f.coveragePageIdx > 0 {
+			wantToken = aws.ToString(f.coveragePages[f.coveragePageIdx-1].NextToken)
+		}
+		if got := aws.ToString(in.NextToken); got != wantToken {
+			return nil, fmt.Errorf("GetSavingsPlansCoverage page %d: NextToken = %q, want %q", f.coveragePageIdx+1, got, wantToken)
 		}
 		resp := f.coveragePages[f.coveragePageIdx]
 		f.coveragePageIdx++
@@ -234,6 +242,7 @@ func TestBuildAccountWith_CoveragePagination(t *testing.T) {
 				},
 				NextToken: aws.String("page-2"),
 			},
+			{NextToken: aws.String("page-3")}, // Continue through an empty page.
 			{
 				SavingsPlansCoverages: []types.SavingsPlansCoverage{
 					{
@@ -269,8 +278,8 @@ func TestBuildAccountWith_CoveragePagination(t *testing.T) {
 	if coverage[1].Month != "2026-02" || coverage[1].Percentage != 80.0 {
 		t.Errorf("coverage[1] = %+v, want 2026-02 at 80.0", coverage[1])
 	}
-	if fake.coveragePageIdx != 2 {
-		t.Errorf("coveragePageIdx = %d, want 2 API calls", fake.coveragePageIdx)
+	if fake.coveragePageIdx != 3 {
+		t.Errorf("coveragePageIdx = %d, want 3 API calls", fake.coveragePageIdx)
 	}
 }
 

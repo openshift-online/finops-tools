@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openshift-online/finops-tools/core/awsaccounts"
 
@@ -251,9 +253,11 @@ type fakeAWSAccountsDB struct {
 	db         *sql.DB
 	err        error
 	connection string
+	calls      int
 }
 
 func (f *fakeAWSAccountsDB) WithDatabase(_ context.Context, connection string, fn func(*sql.DB) error) error {
+	f.calls++
 	f.connection = connection
 	if f.err != nil {
 		return f.err
@@ -262,43 +266,141 @@ func (f *fakeAWSAccountsDB) WithDatabase(_ context.Context, connection string, f
 }
 
 func TestAWSAccountsHistoricalCountHandler(t *testing.T) {
-	fakeDB := &fakeAWSAccountsDB{db: nil}
-	h := &AWSAccountsHistoricalCount{
-		Querier: fakeDB,
-		Table:   "HCMFINOPSSOURCE_DB.MARTS.AWS_ACCOUNTS_HISTORICAL_COUNT",
-		MaxRows: 10000,
-		QueryFn: func(_ context.Context, _ awsaccounts.RowQuerier, _ awsaccounts.QueryOptions) (awsaccounts.QueryResult, error) {
-			return awsaccounts.QueryResult{
-				Points: []awsaccounts.DailyPoint{
-					{
-						Date:              "2026-01-19",
-						PayerAccountID:    "123456789012",
-						NBActiveAccounts:  100,
-						NBClosedAccounts:  1,
-						NBDeletedAccounts: 0,
-					},
-				},
-			}, nil
+	const table = "HCMFINOPSSOURCE_DB.MARTS.AWS_ACCOUNTS_HISTORICAL_COUNT"
+	for _, tc := range []struct {
+		name                string
+		query               string
+		headerConnection    string
+		wantConnection      string
+		wantOptions         awsaccounts.QueryOptions
+		wantFrom            string
+		wantTo              string
+		wantResponsePayerID string
+		truncated           bool
+	}{
+		{
+			name:  "payer and date filters with default aggregate",
+			query: "?payer_account_id=123456789012&from=2026-01-01&to=2026-01-31",
+			wantOptions: awsaccounts.QueryOptions{
+				Table:          table,
+				PayerAccountID: "123456789012",
+				From:           time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				To:             time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC),
+				Aggregate:      awsaccounts.AggregatePayer,
+				MaxRows:        10000,
+			},
+			wantFrom:            "2026-01-01",
+			wantTo:              "2026-01-31",
+			wantResponsePayerID: "123456789012",
 		},
-	}
+		{
+			name:             "sum with custom configuration and query connection precedence",
+			query:            "?from=2026-01-01&aggregate=%20SuM%20&connection=%20sandbox%20",
+			headerConnection: "prod",
+			wantConnection:   "sandbox",
+			wantOptions: awsaccounts.QueryOptions{
+				Table:     "TEST_DB.MARTS.ACCOUNT_HISTORY",
+				From:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+				Aggregate: awsaccounts.AggregateSum,
+				MaxRows:   37,
+			},
+			wantFrom:  "2026-01-01",
+			truncated: true,
+		},
+		{
+			name:             "to filter with normalized payer aggregate and header connection",
+			query:            "?to=2026-02-28&aggregate=%20PaYeR%20&connection=%20%20",
+			headerConnection: " sandbox ",
+			wantConnection:   "sandbox",
+			wantOptions: awsaccounts.QueryOptions{
+				Table:     table,
+				To:        time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC),
+				Aggregate: awsaccounts.AggregatePayer,
+				MaxRows:   10000,
+			},
+			wantTo:              "2026-02-28",
+			wantResponsePayerID: "123456789012",
+		},
+		{
+			name: "omitted filters and default connection",
+			wantOptions: awsaccounts.QueryOptions{
+				Table:     table,
+				Aggregate: awsaccounts.AggregatePayer,
+				MaxRows:   10000,
+			},
+			wantResponsePayerID: "123456789012",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeDB := &fakeAWSAccountsDB{db: new(sql.DB)}
+			var queryCalls int
+			var gotOptions awsaccounts.QueryOptions
+			var gotQuerier awsaccounts.RowQuerier
+			h := &AWSAccountsHistoricalCount{
+				Querier: fakeDB,
+				Table:   tc.wantOptions.Table,
+				MaxRows: tc.wantOptions.MaxRows,
+				QueryFn: func(_ context.Context, querier awsaccounts.RowQuerier, opts awsaccounts.QueryOptions) (awsaccounts.QueryResult, error) {
+					queryCalls++
+					gotOptions = opts
+					gotQuerier = querier
+					return awsaccounts.QueryResult{
+						Points: []awsaccounts.DailyPoint{{
+							Date:              "2026-01-19",
+							PayerAccountID:    "123456789012",
+							NBActiveAccounts:  100,
+							NBClosedAccounts:  1,
+							NBDeletedAccounts: 2,
+						}},
+						Truncated: tc.truncated,
+					}, nil
+				},
+			}
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/aws/accounts/historical-count?payer_account_id=123456789012&from=2026-01-01&to=2026-01-31", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
+			req := httptest.NewRequest(http.MethodGet, "/v1/aws/accounts/historical-count"+tc.query, nil)
+			req.Header.Set(snowflakeConnectionHeader, tc.headerConnection)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if fakeDB.calls != 1 || queryCalls != 1 {
+				t.Fatalf("database calls = %d, query calls = %d; want one of each", fakeDB.calls, queryCalls)
+			}
+			if fakeDB.connection != tc.wantConnection {
+				t.Errorf("connection = %q, want %q", fakeDB.connection, tc.wantConnection)
+			}
+			if !reflect.DeepEqual(gotOptions, tc.wantOptions) {
+				t.Errorf("query options = %+v, want %+v", gotOptions, tc.wantOptions)
+			}
+			dbQuerier, ok := gotQuerier.(awsaccounts.DBQuerier)
+			if !ok || dbQuerier.DB != fakeDB.db {
+				t.Errorf("query database = %#v, want the selected database %p", gotQuerier, fakeDB.db)
+			}
 
-	var resp awsAccountsHistoricalCountResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if resp.Aggregate != awsaccounts.AggregatePayer || resp.RowCount != 1 || resp.Truncated {
-		t.Fatalf("unexpected response: %+v", resp)
-	}
-	if resp.Data[0].PayerAccountID != "123456789012" || resp.Data[0].NBActiveAccounts != 100 {
-		t.Fatalf("unexpected data point: %+v", resp.Data[0])
+			var resp awsAccountsHistoricalCountResponse
+			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			wantResponse := awsAccountsHistoricalCountResponse{
+				Aggregate: tc.wantOptions.Aggregate,
+				From:      tc.wantFrom,
+				To:        tc.wantTo,
+				Data: []awsAccountsHistoricalCountPoint{{
+					Date:              "2026-01-19",
+					PayerAccountID:    tc.wantResponsePayerID,
+					NBActiveAccounts:  100,
+					NBClosedAccounts:  1,
+					NBDeletedAccounts: 2,
+				}},
+				RowCount:  1,
+				Truncated: tc.truncated,
+			}
+			if !reflect.DeepEqual(resp, wantResponse) {
+				t.Errorf("response = %+v, want %+v", resp, wantResponse)
+			}
+		})
 	}
 }
 

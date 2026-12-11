@@ -7,6 +7,9 @@ import (
 )
 
 func TestWriteAWSAccountListPretty(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "0")
+	t.Setenv("NO_COLOR", "")
+
 	entries := []AccountListRow{
 		{Alias: "rh-control", AccountID: "123456789012", Kind: "payer"},
 		{
@@ -19,9 +22,9 @@ func TestWriteAWSAccountListPretty(t *testing.T) {
 	if err := WriteAWSAccountList(&buf, entries); err != nil {
 		t.Fatal(err)
 	}
-	out := stripANSI(buf.String())
-	if strings.Contains(out, "\033") {
-		t.Fatal("buffer output should not contain escape codes")
+	out := buf.String()
+	if strings.ContainsRune(out, '\x1b') {
+		t.Fatalf("buffer output should not contain escape codes: %q", out)
 	}
 	for _, want := range []string{
 		"Registered AWS accounts:",
