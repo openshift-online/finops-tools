@@ -1,0 +1,51 @@
+{{- /*
+section_table — the table module (modules.md § Table).
+
+The order of the frame's children matters and is not a style choice: the
+caption and the action strip are siblings of the scroller, never children of
+it, or a capped table scrolls its own note and its own export buttons away
+(R-6.8).
+
+Three things this template deliberately does not do:
+
+  - It does not slice Rows. RowCap is a row count bounding the viewport and
+    travels to the client as data-cap; the script measures where row N+1 starts
+    and cuts there. Every row the query returned is here (R-6.6, R-7.13).
+  - It does not set max-height or tabindex on the scroller. Both are the
+    script's, applied only when the table is genuinely capped (R-6.9).
+  - It does not write a row count. The .rows span is empty because the count is
+    measured after filtering, by the one function that owns it (R-6.14, R-8.1).
+
+Sortability is decided in Go, including the rowspan case: a spanned body turns
+sorting off on every column whether or not the caller set Unsortable (R-6.13).
+*/ -}}
+{{- $t := .VM.ViewModel .AnchorID -}}
+{{- with $t.Filter}}
+<div class="tbar" data-filter="{{.TableID}}" data-noun="{{.Noun}}">
+  <input id="{{.InputID}}" type="search" placeholder="{{.Placeholder}}" aria-label="{{.AriaLabel}}">
+  <span class="rc" id="{{.CountID}}"></span>
+</div>
+{{- end}}
+<div class="tw"{{if $t.ID}} id="{{$t.ID}}"{{end}}{{if $t.Name}} data-name="{{$t.Name}}"{{end}}{{if $t.Cap}} data-cap="{{$t.Cap}}"{{end}}>
+  <div class="ts">
+    <table class="{{$t.Class}}"{{if $t.CaptionID}} aria-describedby="{{$t.CaptionID}}"{{end}}>
+      <thead><tr>
+{{- range $t.Cols}}<th{{if .Class}} class="{{.Class}}"{{end}}{{if .Sortable}} data-sort tabindex="0" aria-sort="none"{{end}}>{{.Head}}</th>{{end -}}
+      </tr></thead>
+      <tbody>
+{{- range $t.Rows}}
+        <tr{{if .Class}} class="{{.Class}}"{{end}}>
+{{- range .Cells}}<td{{if .Class}} class="{{.Class}}"{{end}}{{if .DataX}} data-x="{{.DataX}}"{{end}}{{if .RowSpan}} rowspan="{{.RowSpan}}"{{end}}{{if .ColSpan}} colspan="{{.ColSpan}}"{{end}}>
+{{- if .Rank}}<span class="rank num">{{.Rank}}</span>{{end}}
+{{- if .HasHTML}}{{.HTML}}{{else}}{{.Text}}{{end}}
+{{- if .Gloss}}<span class="d">{{.Gloss}}</span>{{end}}</td>{{end -}}
+        </tr>
+{{- end -}}
+</tbody>
+    </table>
+  </div>
+{{- if $t.Caption}}
+  <p class="tcap" id="{{$t.CaptionID}}">{{$t.Caption}}</p>
+{{- end}}
+  <div class="tact"><span class="rows"></span><span class="acts"><button type="button" data-act="copy">Copy</button><button type="button" data-act="csv">CSV</button></span></div>
+</div>
