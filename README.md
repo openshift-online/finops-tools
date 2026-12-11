@@ -791,6 +791,7 @@ Find AWS resources running versions in **AWS Extended Support**, with recent cha
 ```bash
 finops extended-support list --account-alias rh-control
 finops extended-support list --payer rh-control
+finops extended-support list --payer rh-control --owner
 finops extended-support list --payer rh-control --billing-lookback-days 7
 finops extended-support list --payer rh-control --full-scan
 finops extended-support list --payer rh-control --services rds --format json
@@ -800,6 +801,24 @@ finops extended-support list --payer rh-control --services opensearch --format j
 finops extended-support list --payer rh-control --services rds,eks
 finops extended-support list --payer rh-control --regions us-east-1,us-west-2
 ```
+
+Add `--owner` to show the operations contact for accounts with Extended Support
+findings, alongside their resources and charges. Contact information does not cause
+accounts without findings to appear in the findings tables.
+It reuses the same `GetOperationsContactEmail` lookup and
+fallback resolver as `upcoming --owner`: when no operations contact is configured,
+the raw Organizations `owner` tag is shown without an added email domain, with an
+asterisk and the note "No operations contact; using account owner tag."
+Each selected account is looked up once after scan retries and cost collection.
+Payer/direct-account credentials are loaded once per source; contact lookup adds no
+member-role assumptions and uses at most five workers, also bounded by `--workers`.
+The caller needs
+`account:GetAlternateContact`, Account Management trusted access for central member
+lookup, and `organizations:ListTagsForResource` for fallback. Contact or credential
+failures retain resources and charges, display `Unknown`, and produce warnings.
+JSON adds `summary.owners_included` and `summary.account_owners`, keyed by account ID,
+with `owner_email`, `owner_error`, and `owner_note`. CSV remains resource inventory
+and adds these three owner columns. Without `--owner`, no contact lookup is performed.
 
 With `--payer` alone, the command first narrows the active member list using the payer's Cost Explorer data. It paginates `GetDimensionValues` for `USAGE_TYPE`, keeps values containing `extendedsupport` without regard to case, then uses those exact values in `GetCostAndUsage` filters grouped by `LINKED_ACCOUNT` and `USAGE_TYPE`. Values are combined in batches with OR semantics, reducing requests compared with querying each usage type separately. Accounts are retained regardless of whether their reported cost is positive, zero, or negative. Only matching active members proceed to role assumption and resource discovery. Explicit account, OU, and tag selections scan all their selected accounts without this billing filter.
 
@@ -887,6 +906,7 @@ Each run shares validated payer configuration and an STS client across the payer
 | `--account-id` / `--account-alias` / `--ou` / `--tag` / `--payer` | Same selector forms as `finops account get-cost`; `--ou`/`--payer` are ACTIVE members only. `--payer` alone additionally applies the Cost Explorer candidate filter |
 | `--full-scan` | With `--payer` alone, bypass Cost Explorer and scan every active member |
 | `--billing-lookback-days` | UTC calendar days including today used for payer-wide billing selection (default: `30`; minimum: `1`) |
+| `--owner` | Show operations contacts, with raw account owner-tag fallback and a note when no operations contact is configured |
 | `--role` | Linked-account IAM role name. Overrides the alias's stored role when set; otherwise the alias role, then `defaults.aws.linked_role` |
 | `--format` | `pretty-print` (default), `json`, or `csv` |
 | `--output` / `-o` | Write output to a file instead of stdout |
@@ -917,6 +937,10 @@ finops extended-support upcoming --payer rh-control
 finops extended-support upcoming --payer rh-control,osd-staging-1 --format json -o upcoming.json
 finops extended-support upcoming --payer rh-control --service rds
 finops extended-support upcoming --payer rh-control --service rds,eks,lambda
+finops extended-support upcoming --payer rh-control --hide-resolved
+finops extended-support upcoming --payer rh-control --owner
+finops extended-support upcoming --payer rh-control --owner --lookahead-days 90
+finops extended-support upcoming --payer rh-control --owner --hide-resolved=false
 finops extended-support upcoming --payer rh-control --regions us-east-1,global --format csv -o upcoming.csv
 ```
 
@@ -930,6 +954,15 @@ affected accounts/resources are collected. `--services` remains an alias; use on
 spelling per command. `opensearch` and `elasticsearch` map to `ES`. `--regions` and `--skip-regions`
 filter the event's region, with exclusions taking precedence. Global events use
 region `global`. `--workers` bounds concurrent event collection.
+
+Use `--lookahead-days N` to include only events whose start time is between the
+query timestamp and N days later, including both endpoints. For example,
+`--lookahead-days 90` reports events starting within the next 90 days. The window
+uses UTC and preserves the query's time of day; it does not round to midnight or
+filter on the event end time. N must be a positive integer. Omitting the flag keeps
+all matching future events. The upper bound is sent to AWS Health and checked
+locally before account, resource, and owner lookups, and applies to every output
+format. Pretty-print shows the cutoff; JSON includes `lookahead_days` when set.
 
 The Health client spaces **all API request attempts at least 100ms apart**,
 shared across event workers, API operations, pages, and SDK retries for each payer
@@ -966,10 +999,47 @@ These events do not necessarily represent future Extended Support charges.
 Collection paginates `DescribeEventsForOrganization`,
 `DescribeAffectedAccountsForOrganization`, and `DescribeAffectedEntitiesForOrganization`,
 and retrieves descriptions/metadata through `DescribeEventDetailsForOrganization`.
-Every returned resource status is retained, including `PENDING`, `RESOLVED`, and
-missing statuses. A resource identifier can be an ID, ARN, or another service-specific
+By default every returned resource status is retained, including `PENDING`, `RESOLVED`,
+and missing statuses. Use `--hide-resolved` to remove `RESOLVED` resources from every
+output format. Accounts whose resources are all confirmed resolved are also omitted,
+along with events whose affected accounts are all omitted. Resources with missing
+or other statuses, accounts with no resources or failed resource lookups, public
+events without affected accounts, and lookup warnings remain visible.
+A resource identifier can be an ID, ARN, or another service-specific
 entity value. The **Health entity ARN** is stored separately from the resource ID/ARN.
 AWS Health updates can lag behind remediation or resource deletion.
+
+Use `--owner` to retrieve each affected account's **operations alternate contact
+email** with AWS Account Management `GetAlternateContact` (`OPERATIONS`). If no
+operations contact email is configured, it falls back to the account's AWS
+Organizations `owner` tag. The fallback displays the tag value directly, preserving
+case and names or team labels, with surrounding whitespace removed. It does not
+append `@redhat.com` or interpret the tag as an email address. Operations contact
+emails are validated and normalized to lowercase.
+Each payer/account pair is looked up once per run, after resolved content has been
+filtered, with at most five concurrent contact lookups (also bounded by `--workers`).
+No member-account roles are assumed. Looking up the payer's own contact omits the
+`AccountId` parameter, as required by AWS Account Management.
+
+The caller needs `account:GetAlternateContact`. Central member-account lookup also
+requires AWS Organizations all features and trusted access for AWS Account Management,
+using management-account or Account Management delegated-administrator credentials.
+The fallback additionally requires `organizations:ListTagsForResource`. Missing
+operations contacts trigger fallback; permission errors, invalid contact emails,
+and other API failures remain visible as warnings and do not trigger fallback.
+
+Owner mode hides resolved content by default. Pass `--owner --hide-resolved=false`
+to include resolved resources. Event details, account IDs, and resource IDs remain
+in the report. Pretty-print replaces the resource `STATUS` column with `OWNER`.
+Fallback values have an asterisk and a short note: "No operations contact; using
+account owner tag." CSV replaces `resource_status` with `owner_email` and adds
+`owner_error` and `owner_note`. JSON adds `owners_included: true` and per-account
+`owner_email`/`owner_error`/`owner_note` fields while retaining resource status.
+For fallback accounts, `owner_email` contains the owner tag value directly.
+Contact lookup failures, missing or empty fallback owner tags, and tag lookup
+failures preserve the affected accounts and resources, show `Unknown` in the
+pretty owner column, set `complete: false`, and produce `account_owner` warnings.
+Public events without affected accounts remain visible and require no owner lookup.
 
 The payer must have Health organizational view enabled, an eligible AWS Support
 plan, and permissions for the four Health operations above plus

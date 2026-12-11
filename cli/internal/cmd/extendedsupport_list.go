@@ -21,6 +21,7 @@ var (
 	extendedSupportListOU              string
 	extendedSupportListPayer           string
 	extendedSupportListQuiet           bool
+	extendedSupportListOwner           bool
 	extendedSupportListRegions         string
 	extendedSupportListSkipRegions     []string
 	extendedSupportListRole            string
@@ -41,6 +42,13 @@ var extendedSupportListCmd = &cobra.Command{
 	Long: `Discover RDS DB instances, Aurora/RDS DB clusters, EKS Kubernetes clusters,
 ElastiCache caches, and OpenSearch Service domains
 running versions in AWS Extended Support.
+
+--owner adds each account's operations contact alongside resource and charge data.
+It uses payer/direct-account credentials and the same lookup as upcoming --owner.
+Missing operations contacts fall back to the raw Organizations owner tag with a note.
+Account Management requires account:GetAlternateContact and trusted access for
+central member-account lookup; fallback requires organizations:ListTagsForResource.
+Contact lookup failures remain visible without discarding resources or costs.
 
 Account selection matches finops account get-cost: --account-id, --account-alias, --ou, --tag, or --payer alone
 (--ou/--payer select ACTIVE members only). --payer accepts comma-separated aliases and unions
@@ -134,6 +142,7 @@ affected resources appear under Support status unknown. RDS/EKS scanning continu
 Examples:
   finops extended-support list --account-alias rh-control
   finops extended-support list --payer rh-control
+  finops extended-support list --payer rh-control --owner
   finops extended-support list --payer rh-control,osd-staging-1
   finops extended-support list --payer rh-control --billing-lookback-days 7
   finops extended-support list --payer rh-control --full-scan
@@ -204,6 +213,7 @@ func init() {
 	addOutputFlag(extendedSupportListCmd, &extendedSupportListOutput)
 	bindLinkedRoleFlag(extendedSupportListCmd, &extendedSupportListRole)
 	extendedSupportListCmd.Flags().BoolVar(&extendedSupportListQuiet, "quiet", false, "Suppress progress messages on stderr")
+	extendedSupportListCmd.Flags().BoolVar(&extendedSupportListOwner, "owner", false, "Show operations contacts alongside accounts and resources; fall back to raw account owner tags with a note")
 	bindWorkersFlag(extendedSupportListCmd, &extendedSupportListWorkers, "")
 }
 
@@ -278,6 +288,12 @@ func runExtendedSupportList(cmd *cobra.Command, _ []string) error {
 		result, err = extendedSupportListEnrichCosts(cmd, cfg, nil, extendedsupport.Query{Now: scanNow, Services: services, Regions: regions, SkipRegions: skipRegions}, result)
 		if err != nil {
 			return err
+		}
+		if extendedSupportListOwner {
+			result, err = extendedSupportListEnrichOwners(cmd, cfg, nil, result)
+			if err != nil {
+				return err
+			}
 		}
 		return output.WriteExtendedSupportListResult(out, format, result)
 	}
@@ -397,6 +413,20 @@ func runExtendedSupportList(cmd *cobra.Command, _ []string) error {
 	for _, warning := range result.Summary.LifecycleWarnings {
 		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", warning); err != nil {
 			return err
+		}
+	}
+	if extendedSupportListOwner {
+		status.Step("Fetching account operations contacts…")
+		result, err = extendedSupportListEnrichOwners(cmd, cfg, costTargets, result)
+		if err != nil {
+			return err
+		}
+		for _, target := range costTargets {
+			if owner := result.Summary.AccountOwners[target.AccountID]; owner.OwnerError != "" {
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "warning: account %s owner: %s\n", output.SanitizeTerminal(target.AccountID), output.SanitizeTerminal(owner.OwnerError)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return output.WriteExtendedSupportListResult(out, format, result)

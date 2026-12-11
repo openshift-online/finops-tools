@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/openshift-online/finops-tools/core/awshealth"
@@ -29,6 +30,12 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 	s := newStyler(w)
 	if _, err := fmt.Fprintf(w, "Upcoming planned lifecycle events: %d\nAs of: %s\n", len(result.Events), upcomingTime(&result.AsOf)); err != nil {
 		return err
+	}
+	if result.LookaheadDays > 0 {
+		until := result.AsOf.UTC().AddDate(0, 0, result.LookaheadDays)
+		if _, err := fmt.Fprintf(w, "Lookahead: %d days (through %s)\n", result.LookaheadDays, upcomingTime(&until)); err != nil {
+			return err
+		}
 	}
 	if len(result.Services) > 0 {
 		if _, err := fmt.Fprintf(w, "Services: %s\n", SanitizeTerminal(strings.Join(result.Services, ", "))); err != nil {
@@ -57,6 +64,7 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 		_, err := fmt.Fprintln(w, "No matching upcoming planned lifecycle events.")
 		return err
 	}
+	var ownerNotes []string
 	for _, event := range result.Events {
 		title := upcomingTime(&event.StartTime) + "  " + strings.TrimPrefix(SanitizeTerminal(event.TypeCode), "AWS_")
 		if s.enabled {
@@ -83,14 +91,31 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 		// tablewriter discards write errors, so render into memory before writing to w.
 		var tableOutput bytes.Buffer
 		table := newExtendedSupportTable(&tableOutput)
-		table.SetHeader([]string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "RESOURCE ID / ARN"), cell(s, s.bold, "STATUS")})
+		lastColumn := "STATUS"
+		if result.OwnersIncluded {
+			lastColumn = "OWNER"
+		}
+		table.SetHeader([]string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "RESOURCE ID / ARN"), cell(s, s.bold, lastColumn)})
 		for _, account := range event.Accounts {
+			owner := ""
+			if result.OwnersIncluded {
+				owner = account.OwnerEmail
+				if owner == "" {
+					owner = "Unknown"
+				}
+				if account.OwnerNote != "" {
+					owner += " *"
+					if !slices.Contains(ownerNotes, account.OwnerNote) {
+						ownerNotes = append(ownerNotes, account.OwnerNote)
+					}
+				}
+			}
 			if len(account.Resources) == 0 {
 				message := "No resources reported"
 				if !account.ResourcesComplete {
 					message = "Resource lookup incomplete"
 				}
-				table.Append([]string{account.AccountID, message, ""})
+				table.Append([]string{SanitizeTerminal(account.AccountID), message, SanitizeTerminal(owner)})
 			}
 			for _, resource := range account.Resources {
 				id := resource.ResourceID
@@ -101,11 +126,19 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 				if status == "" {
 					status = "Not reported"
 				}
+				if result.OwnersIncluded {
+					status = owner
+				}
 				table.Append([]string{SanitizeTerminal(account.AccountID), SanitizeTerminal(id), SanitizeTerminal(status)})
 			}
 		}
 		table.Render()
 		if _, err := tableOutput.WriteTo(w); err != nil {
+			return err
+		}
+	}
+	for _, note := range ownerNotes {
+		if _, err := fmt.Fprintf(w, "* %s\n", SanitizeTerminal(note)); err != nil {
 			return err
 		}
 	}

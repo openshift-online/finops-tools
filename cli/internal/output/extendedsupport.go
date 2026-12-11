@@ -41,6 +41,9 @@ func writeExtendedSupportCSV(w io.Writer, r extendedsupport.Result) error {
 		"engine", "engine_version", "major_engine_version",
 		"standard_support_end_date", "extended_support_end_date", "end_of_life_date", "engine_lifecycle_support",
 	}
+	if r.Summary.OwnersIncluded {
+		header = append(header, "owner_email", "owner_error", "owner_note")
+	}
 	if err := cw.Write(header); err != nil {
 		return err
 	}
@@ -66,6 +69,10 @@ func writeExtendedSupportCSV(w io.Writer, r extendedsupport.Result) error {
 			extendedEnd,
 			endOfLife,
 			sanitizeCSVField(rec.EngineLifecycleSupport),
+		}
+		if r.Summary.OwnersIncluded {
+			contact := r.Summary.AccountOwners[rec.AccountID]
+			row = append(row, sanitizeCSVField(contact.OwnerEmail), sanitizeCSVField(contact.OwnerError), sanitizeCSVField(contact.OwnerNote))
 		}
 		if err := cw.Write(row); err != nil {
 			return err

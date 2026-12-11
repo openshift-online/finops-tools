@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/openshift-online/finops-tools/core/accountreview"
 )
 
 // Service identifies an AWS service scanned for extended-support resources.
@@ -193,6 +194,9 @@ type regionScanResult struct {
 
 // Summary holds aggregate totals for an extended-support scan.
 type Summary struct {
+	OwnersIncluded bool                                  `json:"owners_included,omitempty"`
+	AccountOwners  map[string]accountreview.OwnerContact `json:"account_owners,omitempty"`
+
 	TotalCount             int                            `json:"total_count"`
 	ByService              []ServiceSummary               `json:"by_service,omitempty"`
 	ByAccount              []AccountSummary               `json:"by_account,omitempty"`

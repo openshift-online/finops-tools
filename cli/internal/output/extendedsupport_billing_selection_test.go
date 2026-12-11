@@ -28,7 +28,7 @@ func TestBillingSelectionSanitizesAccountNameAndAlias(t *testing.T) {
 					}},
 				}
 				var pretty bytes.Buffer
-				if err := writeBillingSelectionDetails(&pretty, styler{}, selection); err != nil {
+				if err := writeBillingSelectionDetails(&pretty, styler{}, selection, nil); err != nil {
 					t.Fatal(err)
 				}
 				got := pretty.String()
@@ -44,6 +44,7 @@ func TestBillingSelectionSanitizesAccountNameAndAlias(t *testing.T) {
 }
 
 func TestBillingSelectionListsExactUsageTypesEvenWithoutResourceFindings(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	selection := &extendedsupport.BillingSelection{
 		PayerAccountID: "123456789012", PayerAccountIDs: []string{"123456789012"}, Start: "2026-10-11", EndExclusive: "2026-11-10",
 		UsageTypes:           []string{"RDS:ExtendedSupport", "USE1-AmazonEKS-Hours:extendedSupport", "UPPER-EXTENDEDSUPPORT"},
@@ -92,6 +93,7 @@ func TestBillingSelectionListsExactUsageTypesEvenWithoutResourceFindings(t *test
 }
 
 func TestBillingSelectionEmptyAccountsStillListsDiscoveredUsageTypes(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	result := extendedsupport.Result{Summary: extendedsupport.Summary{BillingSelection: &extendedsupport.BillingSelection{
 		UsageTypes: []string{"RDS:ExtendedSupport"}, SelectedAccounts: []extendedsupport.BillingSelectedAccount{}, EligibleAccountCount: 10,
 	}}}
