@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 // ── fixtures ────────────────────────────────────────────────────────────────
@@ -95,6 +97,34 @@ func region(t *testing.T, doc, open, closing string) string {
 		t.Fatalf("no %q after %q", closing, open)
 	}
 	return rest[:end+len(closing)]
+}
+
+// markup returns the document with the contents of <style> and <script>
+// stripped, leaving the tags. An assertion about what the templates emitted
+// has to look at markup alone: the behaviour layer necessarily names the very
+// attributes and ids the markup carries — data-cap, role="tab", source-data —
+// and a bare strings.Contains over the whole document would find the script's
+// mention of a thing and call it the thing.
+func markup(doc string) string {
+	z := html.NewTokenizer(strings.NewReader(doc))
+	var out strings.Builder
+	var rawText bool
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return out.String()
+		case html.StartTagToken:
+			tag, _ := z.TagName()
+			rawText = bytes.Equal(tag, []byte("script")) || bytes.Equal(tag, []byte("style"))
+		case html.EndTagToken:
+			rawText = false
+		case html.TextToken:
+			if rawText {
+				continue
+			}
+		}
+		out.Write(z.Raw())
+	}
 }
 
 var (
@@ -204,7 +234,7 @@ func TestDocumentOrderWithProvenanceAndScopes(t *testing.T) {
 
 // TestSingleScopeOmitsTabStrip covers R-2.8 and the tablist half of R-10.2.
 func TestSingleScopeOmitsTabStrip(t *testing.T) {
-	single := renderString(t, singlePanelReport())
+	single := markup(renderString(t, singlePanelReport()))
 	if n := strings.Count(single, `role="tablist"`); n != 0 {
 		t.Errorf("single-scope report emitted %d tablists, want 0 (R-2.8)", n)
 	}
@@ -212,7 +242,7 @@ func TestSingleScopeOmitsTabStrip(t *testing.T) {
 		t.Errorf("single-scope report emitted %d tabs, want 0 (R-2.8)", n)
 	}
 
-	multi := renderString(t, twoPanelReport())
+	multi := markup(renderString(t, twoPanelReport()))
 	if n := strings.Count(multi, `role="tablist"`); n != 1 {
 		t.Errorf("two-scope report emitted %d tablists, want 1 (R-10.2)", n)
 	}
@@ -331,7 +361,7 @@ func TestRenderRejectsDuplicatePartialIDs(t *testing.T) {
 // added without a view model and a test shows up here as a failure rather than
 // as an unrendered section.
 func TestEveryPartialHasATest(t *testing.T) {
-	want := []string{"band", "layout"}
+	want := []string{"band", "layout", "section_figure", "section_kpis", "section_table"}
 
 	var got []string
 	for _, tmpl := range templates.Templates() {
@@ -421,7 +451,7 @@ func TestScopePanelsAreVisibleByDefault(t *testing.T) {
 // above every section is noise.
 func TestSingleScopePanelCarriesNoScopeHeading(t *testing.T) {
 	doc := renderString(t, singlePanelReport())
-	if strings.Contains(doc, "scopehead") {
+	if strings.Contains(markup(doc), "scopehead") {
 		t.Error("single-scope report emitted a scope heading")
 	}
 	if strings.Contains(doc, `role="tabpanel"`) {
@@ -472,7 +502,7 @@ func TestSharedSectionsRenderOnceAndAreFootnoted(t *testing.T) {
 
 	// The shared section is in the contents rail once, ahead of the scoped ones.
 	nav := region(t, doc, `<nav class="contents"`, `</nav>`)
-	if got, want := captures(hrefRE, nav), []string{"#s-fleet", "#prod-s-account"}; !reflect.DeepEqual(got, want) {
+	if got, want := captures(hrefRE, nav), []string{"#s-fleet", "#prod-s-account", "#stg-s-account"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("contents rail hrefs = %v, want %v", got, want)
 	}
 
@@ -557,7 +587,7 @@ func TestSourceDataIsEscaped(t *testing.T) {
 	}
 
 	// No source data, no element.
-	if doc := renderString(t, singlePanelReport()); strings.Contains(doc, "source-data") {
+	if doc := markup(renderString(t, singlePanelReport())); strings.Contains(doc, "source-data") {
 		t.Error("an empty SourceJSON rendered an empty data block")
 	}
 }

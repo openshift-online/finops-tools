@@ -1,0 +1,30 @@
+{{- /*
+section_kpis — the KPI row module (modules.md § KPI row).
+
+Grid of metric cards: label, value, optional sub-line, optional comparison with
+tone, optional provenance popover. One partial for cost, count, percentage and
+unit-cost KPIs alike (R-6.1).
+
+The tone class is computed in Go via Tone(direction, polarity) and passed to
+the template as a method on kpiVM. The template must not compute it, must not
+branch on sign, and must not call Tone itself — templates that do arithmetic
+are how R-1.2 gets violated quietly.
+
+*/ -}}
+{{- $vms := .VM.ViewModel -}}
+<div class="kpiband">
+{{- range $vms}}
+  <div class="{{.CSSClasses}}">
+    <div class="k-label">{{.Label}}</div>
+    <div class="k-value">{{.DisplayValue}}</div>
+{{- if or .Unit .Sub .Comparison}}
+    <div class="k-sub">
+{{- if .Comparison}}{{if .ToneClass}}<span class="{{.ToneClass}}">{{.Comparison.Value}}</span>{{else}}{{.Comparison.Value}}{{end}}{{if or .Unit .Sub}} · {{end}}{{end}}
+{{- if .Unit}}{{.Unit}}{{if .Sub}} · {{end}}{{end}}{{.Sub}}</div>
+{{- end}}
+{{- with .Why}}
+    <div class="k-sub">{{.}}</div>
+{{- end}}
+  </div>
+{{- end}}
+</div>

@@ -1,0 +1,40 @@
+{{- /*
+section_figure — the figure module (modules.md § Charts).
+
+A figure is a chart with an optional legend and a required table carrying the
+same numbers (R-6.17). The chart may be empty (zero points) in which case only
+the table renders.
+
+The legend renders when present (≥ 2 series requires one, R-4.16). The cap is
+an optional note, and it goes ABOVE the chart: that is where the stylesheet's
+own figure block puts it (.fig > .cap sits under .fig > h3) and where the
+reference document has it.
+
+Every class here is one report.css defines — .fig, .fig > h3, .fig > .cap,
+.legend, .legend span, .legend i — and the element names are part of the
+contract, not a choice: the stylesheet selects the title as a child h3 and the
+swatch as a child i, so a <div class="fig-title"> or a <span class="swatch">
+renders as unstyled body text and as a zero-size box with a background. An
+invented class name is an invisible defect; the rule is to write the markup the
+shipped stylesheet already styles.
+*/ -}}
+{{- $f := .VM.ViewModel -}}
+{{- if $f.SVG}}
+<div class="fig">
+  <h3>{{$f.Title}}</h3>
+{{- if $f.Cap}}
+  <p class="cap">{{$f.Cap}}</p>
+{{- end}}
+{{- if $f.Legend}}
+  <div class="legend">
+{{- range $f.Legend}}
+    <span><i style="{{.SwatchStyle}}"></i>{{.Label}}</span>
+{{- end}}
+  </div>
+{{- end}}
+  {{$f.SVG}}
+</div>
+{{- end}}
+{{- if $f.Table}}
+{{- partial "section_table" $.AnchorID $f.Table}}
+{{- end}}

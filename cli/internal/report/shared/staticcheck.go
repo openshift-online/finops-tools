@@ -76,6 +76,8 @@ func checkMarkup(doc []byte) []string {
 type markupChecks struct {
 	remoteReferences []string
 	rawColours       []string
+	ids              elementIDs
+	duplicateID      error
 	styleCount       int
 	scriptCount      int
 	titleOnWhy       bool
@@ -95,6 +97,7 @@ func (c *markupChecks) startTag(z *html.Tokenizer, tt html.TokenType) {
 	tag := string(name)
 	var scriptType string
 	var title, why, allowedAmber, usesAmber bool
+	var hasID bool
 	if len(c.stack) > 0 {
 		allowedAmber = c.stack[len(c.stack)-1].allowed
 	}
@@ -110,6 +113,11 @@ func (c *markupChecks) startTag(z *html.Tokenizer, tt html.TokenType) {
 			if tag == "script" {
 				scriptType = strings.ToLower(strings.TrimSpace(string(val)))
 			}
+		case "id":
+			if !hasID && c.duplicateID == nil {
+				c.duplicateID = c.ids.add(val)
+			}
+			hasID = true
 		case "title":
 			title = true
 		case "class":
@@ -185,6 +193,9 @@ func (c *markupChecks) violations() []string {
 	}
 	if c.secondYAxis {
 		violations = append(violations, "R-4.14: document contains a second y-axis")
+	}
+	if c.duplicateID != nil {
+		violations = append(violations, "R-10.2/R-2.13: "+c.duplicateID.Error())
 	}
 	return violations
 }
