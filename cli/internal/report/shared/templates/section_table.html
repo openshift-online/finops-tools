@@ -36,6 +36,7 @@ sorting off on every column whether or not the caller set Unsortable (R-6.13).
 {{- range $t.Rows}}
         <tr{{if .Class}} class="{{.Class}}"{{end}}>
 {{- range .Cells}}<td{{if .Class}} class="{{.Class}}"{{end}}{{if .DataX}} data-x="{{.DataX}}"{{end}}{{if .RowSpan}} rowspan="{{.RowSpan}}"{{end}}{{if .ColSpan}} colspan="{{.ColSpan}}"{{end}}>
+{{- if .Disclosure}}<button type="button" class="twist" aria-label="Row details" aria-expanded="false" hidden>▸</button>{{end}}
 {{- if .Rank}}<span class="rank num">{{.Rank}}</span>{{end}}
 {{- if .HasHTML}}{{.HTML}}{{else}}{{.Text}}{{end}}
 {{- if .Gloss}}<span class="d">{{.Gloss}}</span>{{end}}</td>{{end -}}

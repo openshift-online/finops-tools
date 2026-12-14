@@ -60,7 +60,7 @@
   // requirements bind; its reference code does not (the same call already made
   // for Compact and applyCap).
   function numOf(s) {
-    var t = String(s).replace(/[,$\s%▴▾+]/g, '').replace(/−/g, '-');
+    var t = String(s).replace(/[,$\s%▴▾]/g, '').replace(/^\+/, '').replace(/−/g, '-');
     var m = /^(-?(?:\d+\.?\d*|\.\d+))([KMB])?$/.exec(t);
     if (!m) return null;
     var exponent = m[2] === 'K' ? 'e3' : m[2] === 'M' ? 'e6' : m[2] === 'B' ? 'e9' : '';
@@ -155,7 +155,7 @@
           col += held.span;
           continue;
         }
-        if (i >= cells.length) break;
+        if (i >= cells.length) { col++; continue; }
         var td = cells[i++], span = td.colSpan || 1, down = td.rowSpan || 1;
         row[col] = td.v;
         if (down > 1) carry[col] = { v: row[col], left: down - 1, span: span };
@@ -357,12 +357,14 @@
   function sortBy(host, tbl, heads, th, idx) {
     var body = tbl.tBodies[0];
     var groups = [], totals = [];
+    var group;
     each(body.rows, function (r) {
-      if (r.classList.contains('tot')) { totals.push(r); return; } // never sorted
       if (r.classList.contains('sub')) { // travels with the row above it
-        if (groups.length) groups[groups.length - 1].rows.push(r);
+        if (group) group.push(r);
         return;
       }
+      group = [r];
+      if (r.classList.contains('tot')) { totals.push(group); return; }
       var text = '', col = 0;
       for (var i = 0; i < r.cells.length; i++) {
         var cell = r.cells[i];
@@ -372,7 +374,7 @@
         }
         col += cell.colSpan;
       }
-      groups.push({ rows: [r], text: text, number: numOf(text) });
+      groups.push({ rows: group, text: text, number: numOf(text) });
     });
 
     // aria-sort is the direction state as well as the announcement, so the two
@@ -384,8 +386,9 @@
       if (b.number !== null) return 1;
       return asc ? a.text.localeCompare(b.text) : b.text.localeCompare(a.text);
     });
-    groups.forEach(function (g) { g.rows.forEach(function (r) { body.appendChild(r); }); });
-    totals.forEach(function (r) { body.appendChild(r); }); // pinned last
+    function moveGroup(rows) { rows.forEach(function (r) { body.appendChild(r); }); }
+    groups.forEach(function (g) { moveGroup(g.rows); });
+    totals.forEach(moveGroup); // pinned last
 
     // R-6.12: header markup is never rewritten. Only the indicator span is
     // appended or removed; rewriting th.textContent would take the label, any
@@ -431,17 +434,20 @@
 
   /* ── disclosure rows ───────────────────────────────────────────────────── */
 
+  function showDetails(row, visible) {
+    for (var detail = row.nextElementSibling; detail && detail.classList.contains('sub'); detail = detail.nextElementSibling) {
+      detail.hidden = !visible;
+    }
+  }
+
   function wireTwist(host) {
-    each(host.querySelectorAll('.twist'), function (b) {
-      b.addEventListener('click', function (e) {
-        e.stopPropagation();
-        var row = b.closest('tr');
-        if (!row) return;
+    each(host.querySelectorAll('button.twist'), function (b) {
+      var row = b.closest('tr');
+      showDetails(row, false);
+      b.hidden = false;
+      b.addEventListener('click', function () {
         var open = row.classList.toggle('on');
-        // Its own pair, written out here rather than borrowed from the sort
-        // constants: the twisty happens to share a glyph with the descending
-        // indicator and shares none of its meaning, and a coupling that
-        // accidental turns a glyph change into two unrelated bugs.
+        showDetails(row, open);
         b.textContent = open ? '▾' : '▸';
         b.setAttribute('aria-expanded', open ? 'true' : 'false');
         measureTable(host);
@@ -450,6 +456,26 @@
   }
 
   /* ── filter ────────────────────────────────────────────────────────────── */
+
+  // Rows joined by a rowspan must stay visible or hidden together. An
+  // overlapping span can extend the group beyond its first row's cells.
+  function filterRowGroups(rows, spanOf, matches, apply) {
+    for (var start = 0; start < rows.length;) {
+      var end = start + 1, hit = false;
+      for (var i = start; i < end; i++) {
+        end = Math.min(rows.length, Math.max(end, i + spanOf(rows[i])));
+        hit = hit || matches(rows[i]);
+      }
+      for (var j = start; j < end; j++) apply(rows[j], hit);
+      start = end;
+    }
+  }
+
+  function rowSpanOf(row) {
+    var span = 1;
+    each(row.cells, function (cell) { span = Math.max(span, cell.rowSpan); });
+    return span;
+  }
 
   // The bar carries data-filter (the table id) and data-noun, so the id
   // convention lives in Go alone and is not duplicated here.
@@ -463,18 +489,20 @@
       var q = input.value.toLowerCase(), shown = 0, total = 0;
       var body = host.querySelector('tbody');
       if (!body) return;
-      each(body.rows, function (r) {
+      function applyRow(r, hit) {
         if (!isDataRow(r)) return;
         total++;
-        var hit = !q || r.textContent.toLowerCase().indexOf(q) > -1;
         r.hidden = !hit;
-        var nx = r.nextElementSibling;
-        while (nx && nx.classList.contains('sub')) {
-          nx.hidden = !hit;
-          nx = nx.nextElementSibling;
-        }
+        showDetails(r, hit && r.classList.contains('on'));
         if (hit) shown++;
-      });
+      }
+      if (!q) {
+        each(body.rows, function (r) { applyRow(r, true); });
+      } else {
+        filterRowGroups(body.rows, rowSpanOf, function (r) {
+          return isDataRow(r) && r.textContent.toLowerCase().indexOf(q) !== -1;
+        }, applyRow);
+      }
       if (out) {
         out.textContent = shown === total
           ? cnt(total) + ' ' + noun
@@ -691,6 +719,7 @@
     module.exports = {
       numOf: numOf, csvCell: csvCell, guard: guard, cellText: cellText,
       cellValue: cellValue, gridRows: gridRows, tableRows: tableRows,
+      filterRowGroups: filterRowGroups,
       csvBody: csvBody, tsvBody: tsvBody, exportBody: exportBody,
       slug: slug, fileBase: fileBase
     };

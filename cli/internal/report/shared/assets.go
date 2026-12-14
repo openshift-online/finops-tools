@@ -52,6 +52,13 @@ const localPrintCSS = `
 }
 `
 
+// Detail is readable without JavaScript. The disclosure control takes over
+// the hidden state when the report behavior initializes.
+const localDisclosureCSS = `
+.tw tr.sub:not([hidden]) { display: table-row; }
+.tw tr.sub[hidden] { display: none; }
+`
+
 // InlineCSS returns the complete stylesheet for embedding in <style> elements.
 // The result is computed once and cached: @font-face declarations with
 // base64-encoded WOFF2 data URIs, followed by tokens.css, followed by
@@ -114,6 +121,7 @@ func InlineCSS() template.CSS {
 		// by digest, so anything this package needs on top is appended here
 		// where the diff is visible and the pin still holds.
 		sb.WriteString(localPrintCSS)
+		sb.WriteString(localDisclosureCSS)
 
 		inlineCSS = template.CSS(sb.String())
 	})

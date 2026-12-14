@@ -154,14 +154,15 @@ type rowVM struct {
 }
 
 type cellVM struct {
-	Class   string // the kind class and the tone, already joined
-	DataX   string
-	Rank    string
-	Gloss   string
-	Text    string
-	HTML    template.HTML
-	RowSpan int // 0 and 1 both mean "no attribute"
-	ColSpan int
+	Class      string // the kind class and the tone, already joined
+	DataX      string
+	Rank       string
+	Gloss      string
+	Text       string
+	HTML       template.HTML
+	RowSpan    int // 0 and 1 both mean "no attribute"
+	ColSpan    int
+	Disclosure bool
 }
 
 // HasHTML reports whether the cell carries pre-rendered markup, in which case
@@ -223,6 +224,9 @@ func (t Table) ViewModel(anchorID string) tableVM {
 				RowSpan: spanAttr(c.RowSpan),
 				ColSpan: spanAttr(c.ColSpan),
 			}
+		}
+		if len(row.Cells) > 0 && r.Kind != RowSub && i+1 < len(t.Rows) && t.Rows[i+1].Kind == RowSub {
+			row.Cells[0].Disclosure = true
 		}
 		vm.Rows[i] = row
 	}

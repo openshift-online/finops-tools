@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
 
 const {
   numOf, csvCell, guard, cellText, gridRows, csvBody, tsvBody, exportBody,
+  filterRowGroups,
   slug, fileBase,
 } = require('./report.js');
 
@@ -66,6 +67,9 @@ test('numOf requires the whole string to parse, not a numeric prefix', () => {
   // sorts chronologically.
   assert.equal(numOf('2026-05-23'), null);
   assert.equal(numOf('2026-07'), null);
+  assert.equal(numOf('1+2'), null);
+  assert.equal(cellText('-2+3', true), '-2+3');
+  assert.equal(numOf('+7.0%'), 7);
 
   // A ranked key cell: the badge and the name run together in textContent.
   // It exports as "Amazon EC2" and used to sort as the number 1.
@@ -207,6 +211,35 @@ test('gridRows lets a span expire across a filtered-out row (R-7.5)', () => {
 test('gridRows pads a short row to the full width', () => {
   const rows = [{ cells: [cell('a'), cell('1')] }];
   assert.deepEqual(gridRows(4, rows), [['a', '1', '', '']]);
+});
+
+test('gridRows consumes a trailing rowspan through a short row', () => {
+  const rows = [
+    { cells: [cell('a'), cell('b'), cell('G', 2)] },
+    { cells: [cell('x')] },
+    { cells: [cell('y'), cell('z'), cell('H')] },
+  ];
+  assert.deepEqual(gridRows(3, rows), [['a', 'b', 'G'], ['x', '', 'G'], ['y', 'z', 'H']]);
+});
+
+test('filter retains complete rowspan groups, not neighbouring rows', () => {
+  const rows = [
+    { text: 'Production', span: 2 },
+    { text: 'Compute', span: 2 },
+    { text: 'Storage', span: 1 },
+    { text: 'Staging', span: 1 },
+  ];
+  function visible(query) {
+    const shown = [];
+    filterRowGroups(rows, r => r.span, r => r.text.includes(query), (r, show) => {
+      if (show) shown.push(r.text);
+    });
+    return shown;
+  }
+  assert.deepEqual(visible('Production'), ['Production', 'Compute', 'Storage']);
+  assert.deepEqual(visible('Storage'), ['Production', 'Compute', 'Storage']);
+  assert.deepEqual(visible('Staging'), ['Staging']);
+  assert.deepEqual(visible('missing'), []);
 });
 
 /* ── csvBody / tsvBody ───────────────────────────────────────────────────── */

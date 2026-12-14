@@ -421,19 +421,20 @@ func TestRowKinds(t *testing.T) {
 	tb := twoColTable()
 	tb.Rows = []Row{
 		{Cells: []Cell{Key("Production"), Num("$1")}},
-		{Kind: RowSub, Cells: []Cell{Cell{ColSpan: 2, Text: "detail"}}},
+		{Kind: RowSub, Cells: []Cell{{ColSpan: 2, Text: "detail"}}},
+		{Kind: RowSub, Cells: []Cell{{ColSpan: 2, Text: "more detail"}}},
 		{Kind: RowTotal, Cells: []Cell{Key("Total"), Num("$2")}},
 	}
-	doc := renderTable(t, tb)
-	body := region(t, doc, "<tbody>", "</tbody>")
-
-	for _, want := range []string{`<tr><td class="k">Production`, `<tr class="sub">`, `<tr class="tot">`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("row markup missing %s\ngot:\n%s", want, body)
-		}
+	doc := parseDoc(t, renderTable(t, tb))
+	rows := doc.Find("table.t tbody tr")
+	if rows.Length() != 4 || !rows.Eq(1).Is(".sub") || !rows.Eq(2).Is(".sub") || !rows.Last().Is(".tot") {
+		t.Fatalf("expected a main row, two detail rows, then a total; got %d rows", rows.Length())
 	}
-	if n := strings.Count(body, "<tr"); n != 3 {
-		t.Errorf("found %d rows, want 3:\n%s", n, body)
+	if rows.First().Find(`button.twist[type="button"][aria-expanded="false"][aria-label][hidden]`).Length() != 1 || rows.Slice(1, 4).Find("button.twist").Length() != 0 {
+		t.Error("only the parent row should have an initially hidden disclosure control")
+	}
+	if rows.Filter(".sub[hidden]").Length() != 0 || !strings.Contains(rows.Eq(2).Text(), "more detail") {
+		t.Error("the detail rows must be present and readable without JavaScript")
 	}
 }
 
