@@ -26,7 +26,7 @@ func upcomingDescriptionSummary(description string) string {
 	return description
 }
 
-func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result, showStatus bool) error {
+func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 	s := newStyler(w)
 	if _, err := fmt.Fprintf(w, "Upcoming planned lifecycle events: %d\nAs of: %s\n", len(result.Events), upcomingTime(&result.AsOf)); err != nil {
 		return err
@@ -95,9 +95,7 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result, showStat
 		if result.OwnersIncluded {
 			header = append(header, cell(s, s.bold, "OWNER"))
 		}
-		if showStatus {
-			header = append(header, cell(s, s.bold, "STATUS"))
-		}
+		header = append(header, cell(s, s.bold, "STATUS"))
 		table.SetHeader(header)
 		for _, account := range event.Accounts {
 			owner := ""
@@ -118,9 +116,7 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result, showStat
 				if result.OwnersIncluded {
 					row = append(row, SanitizeTerminal(owner))
 				}
-				if showStatus {
-					row = append(row, SanitizeTerminal(status))
-				}
+				row = append(row, SanitizeTerminal(status))
 				table.Append(row)
 			}
 			if len(account.Resources) == 0 {

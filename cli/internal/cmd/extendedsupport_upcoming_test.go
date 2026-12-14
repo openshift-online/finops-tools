@@ -250,7 +250,7 @@ func TestUpcomingAllExcludedRegionsSkipsAuthentication(t *testing.T) {
 	if err := json.Unmarshal(cmd.OutOrStdout().(*bytes.Buffer).Bytes(), &result); err != nil || !result.Complete || len(result.Events) != 0 {
 		t.Fatal(result, err)
 	}
-	cmd = testUpcomingCommand(t, "--payer", "payer", "--regions", "us-east-1", "--skip-regions", "us-east-1", "--format", "csv", "--owner", "--show-resolved")
+	cmd = testUpcomingCommand(t, "--payer", "payer", "--regions", "us-east-1", "--skip-regions", "us-east-1", "--format", "csv", "--owner")
 	if err := cmd.RunE(cmd, nil); err != nil {
 		t.Fatal(err)
 	}

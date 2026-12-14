@@ -1029,13 +1029,11 @@ The fallback additionally requires `organizations:ListTagsForResource`. Missing
 operations contacts trigger fallback; permission errors, invalid contact emails,
 and other API failures remain visible as warnings and do not trigger fallback.
 
-Pretty-print with `--owner` shows the `OWNER` column. Combine `--owner` with
-`--show-resolved` to show both `OWNER` and resource `STATUS`.
+Pretty-print shows resource `STATUS`. The `--owner` flag adds an `OWNER` column.
 Fallback values have an asterisk and a short note: "No operations contact; using
-account owner tag." In owner mode, CSV includes `owner_email`, `owner_error`, and
-`owner_note`. With both flags, CSV also includes `resource_status`.
-JSON adds `owners_included: true` and per-account
-`owner_email`/`owner_error`/`owner_note` fields while retaining resource status.
+account owner tag." CSV includes `resource_status` and adds `owner_email`,
+`owner_error`, and `owner_note` in owner mode. JSON adds `owners_included: true`
+and per-account `owner_email`/`owner_error`/`owner_note` fields while retaining resource status.
 For fallback accounts, `owner_email` contains the owner tag value directly.
 Contact lookup failures, missing or empty fallback owner tags, and tag lookup
 failures preserve the affected accounts and resources, show `Unknown` in the

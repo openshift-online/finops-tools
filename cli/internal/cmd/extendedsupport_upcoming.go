@@ -55,10 +55,9 @@ By default, RESOLVED resources and accounts/events containing only resolved
 resources are hidden. Use --show-resolved to include them. Missing statuses,
 empty lookups, public events, and incomplete results remain visible.
 --owner retrieves each affected account's OPERATIONS alternate contact email and
-shows it in an owner column. Combining --owner with --show-resolved shows both
-owner and resource status columns in pretty-print and CSV. If no operations contact
-is configured, it uses the Organizations owner tag and marks the fallback with a
-small note. The fallback displays the owner tag value without adding an email domain.
+shows it alongside resource status in pretty-print and CSV. If no operations
+contact is configured, it uses the Organizations owner tag and marks the fallback
+with a small note. The fallback displays the owner tag value without adding an email domain.
 It uses payer credentials and requires account:GetAlternateContact plus Account
 Management trusted access for member accounts. Fallback needs organizations:ListTagsForResource.
 No member-account roles are assumed. Access errors do not trigger fallback and
@@ -216,5 +215,5 @@ func (f *extendedSupportUpcomingFlags) run(cmd *cobra.Command) error {
 	if closeOut != nil {
 		defer closeOut()
 	}
-	return output.WriteUpcomingLifecycleResult(out, format, result, f.showResolved)
+	return output.WriteUpcomingLifecycleResult(out, format, result)
 }

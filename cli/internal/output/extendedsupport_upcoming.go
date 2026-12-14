@@ -11,31 +11,27 @@ import (
 	"github.com/openshift-online/finops-tools/core/awshealth"
 )
 
-func WriteUpcomingLifecycleResult(w io.Writer, format Format, result awshealth.Result, showResolved bool) error {
-	showStatus := !result.OwnersIncluded || showResolved
+func WriteUpcomingLifecycleResult(w io.Writer, format Format, result awshealth.Result) error {
 	switch format {
 	case FormatJSON:
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		return enc.Encode(result)
 	case FormatCSV:
-		return writeUpcomingLifecycleCSV(w, result, showStatus)
+		return writeUpcomingLifecycleCSV(w, result)
 	case FormatPrettyPrint:
-		return writeUpcomingLifecyclePretty(w, result, showStatus)
+		return writeUpcomingLifecyclePretty(w, result)
 	default:
 		return fmt.Errorf("unknown format %q", format)
 	}
 }
 
-func writeUpcomingLifecycleCSV(w io.Writer, result awshealth.Result, showStatus bool) error {
+func writeUpcomingLifecycleCSV(w io.Writer, result awshealth.Result) error {
 	cw := csv.NewWriter(w)
 	header := []string{"row_type", "payer_account_id", "event_arn", "event_type_code", "service", "region", "start_time", "end_time", "event_status", "description", "account_id", "resource_id", "entity_arn", "resource_status", "last_updated_time", "complete", "accounts_complete", "resources_complete", "warning"}
 	if result.OwnersIncluded {
 		header[13] = "owner_email"
-		header = append(header, "owner_error", "owner_note")
-		if showStatus {
-			header = append(header, "resource_status")
-		}
+		header = append(header, "owner_error", "owner_note", "resource_status")
 	}
 	if err := cw.Write(header); err != nil {
 		return err
@@ -53,11 +49,9 @@ func writeUpcomingLifecycleCSV(w io.Writer, result awshealth.Result, showStatus 
 			row[11], row[12], row[13], row[14] = resource.ResourceID, resource.EntityARN, resource.Status, upcomingTime(resource.LastUpdatedTime)
 		}
 		if result.OwnersIncluded {
-			row = append(row, "", "")
-			if showStatus {
-				row = append(row, row[13])
-			}
+			resourceStatus := row[13]
 			row[13] = ""
+			row = append(row, "", "", resourceStatus)
 			if account != nil {
 				row[13], row[19], row[20] = account.OwnerEmail, account.OwnerError, account.OwnerNote
 			}

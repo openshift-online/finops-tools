@@ -19,7 +19,7 @@ func TestUpcomingOwnerOutputKeepsEventsAccountsAndResources(t *testing.T) {
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		t.Run(string(format), func(t *testing.T) {
 			var buf bytes.Buffer
-			if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
+			if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
 				t.Fatal(err)
 			}
 			text := buf.String()
@@ -33,7 +33,7 @@ func TestUpcomingOwnerOutputKeepsEventsAccountsAndResources(t *testing.T) {
 			}
 			switch format {
 			case FormatPrettyPrint:
-				if !strings.Contains(text, "OWNER") || strings.Contains(text, "STATUS") || strings.Contains(text, "PENDING") {
+				if !strings.Contains(text, "OWNER") || !strings.Contains(text, "STATUS") || !strings.Contains(text, "PENDING") {
 					t.Fatal(text)
 				}
 			case FormatJSON:
@@ -43,8 +43,12 @@ func TestUpcomingOwnerOutputKeepsEventsAccountsAndResources(t *testing.T) {
 				}
 			case FormatCSV:
 				rows, err := csv.NewReader(&buf).ReadAll()
-				if err != nil || len(rows) != 2 || rows[0][13] != "owner_email" || rows[1][13] != "jdoe@redhat.com" || rows[0][19] != "owner_error" || strings.Contains(text, "PENDING") {
+				if err != nil || len(rows) != 2 || len(rows[0]) != 22 {
 					t.Fatal(rows, err)
+				}
+				header, row := rows[0], rows[1]
+				if header[13] != "owner_email" || row[13] != "jdoe@redhat.com" || header[19] != "owner_error" || header[21] != "resource_status" || row[21] != "PENDING" {
+					t.Fatal(rows)
 				}
 			}
 		})
@@ -63,7 +67,7 @@ func TestUpcomingOwnerOutputWithResolvedShowsOwnersAndStatuses(t *testing.T) {
 	for _, format := range []Format{FormatPrettyPrint, FormatCSV, FormatJSON} {
 		t.Run(string(format), func(t *testing.T) {
 			var buf bytes.Buffer
-			if err := WriteUpcomingLifecycleResult(&buf, format, result, true); err != nil {
+			if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
 				t.Fatal(err)
 			}
 			switch format {
@@ -112,7 +116,7 @@ func TestUpcomingOwnerOutputPreservesMissingOwnersAndEmptyAccounts(t *testing.T)
 	result.Warnings = []awshealth.Warning{{PayerAccountID: "123456789012", EventARN: "event-1", AccountID: "111111111111", Operation: "account_owner", Message: "owner tag missing"}}
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		var buf bytes.Buffer
-		if err := WriteUpcomingLifecycleResult(&buf, format, result, true); err != nil {
+		if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"owner tag missing", "111111111111", "222222222222", "other@redhat.com", "public-event", "account_owner"} {
@@ -143,14 +147,14 @@ func TestUpcomingOwnerOutputSanitizesOwnerFields(t *testing.T) {
 	result.Events[0].Accounts[0].OwnerEmail = "\x1b[31mjdoe@redhat.com\x1b[0m"
 	result.Events[0].Accounts[0].OwnerNote = "\x1b[31mOwner tag fallback\x1b[0m"
 	var buf bytes.Buffer
-	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result, false); err != nil || strings.Contains(buf.String(), "\x1b") {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil || strings.Contains(buf.String(), "\x1b") {
 		t.Fatal(buf.String(), err)
 	}
 	result.Events[0].Accounts[0].OwnerEmail = "=formula"
 	result.Events[0].Accounts[0].OwnerError = "=error"
 	result.Events[0].Accounts[0].OwnerNote = "=note"
 	buf.Reset()
-	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result, false); err != nil {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := csv.NewReader(&buf).ReadAll()
@@ -169,7 +173,7 @@ func TestUpcomingOwnerFallbackNote(t *testing.T) {
 	result.Events[0].Accounts = append(result.Events[0].Accounts, result.Events[0].Accounts[0])
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		var buf bytes.Buffer
-		if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
+		if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
 			t.Fatal(err)
 		}
 		switch format {
