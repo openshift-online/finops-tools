@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestUpcomingOwnerOutputKeepsEventsAccountsAndResources(t *testing.T) {
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		t.Run(string(format), func(t *testing.T) {
 			var buf bytes.Buffer
-			if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+			if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
 				t.Fatal(err)
 			}
 			text := buf.String()
@@ -50,6 +51,56 @@ func TestUpcomingOwnerOutputKeepsEventsAccountsAndResources(t *testing.T) {
 	}
 }
 
+func TestUpcomingOwnerOutputWithResolvedShowsOwnersAndStatuses(t *testing.T) {
+	result := upcomingFixture()
+	result.OwnersIncluded = true
+	account := &result.Events[0].Accounts[0]
+	account.OwnerEmail = "jdoe@redhat.com"
+	account.Resources = append(account.Resources,
+		awshealth.Resource{ResourceID: "resolved-db", Status: "RESOLVED"},
+		awshealth.Resource{ResourceID: "unknown-status-db"},
+	)
+	for _, format := range []Format{FormatPrettyPrint, FormatCSV, FormatJSON} {
+		t.Run(string(format), func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := WriteUpcomingLifecycleResult(&buf, format, result, true); err != nil {
+				t.Fatal(err)
+			}
+			switch format {
+			case FormatPrettyPrint:
+				for _, want := range []string{"OWNER", "STATUS", "jdoe@redhat.com", "PENDING", "RESOLVED", "Not reported"} {
+					if !strings.Contains(buf.String(), want) {
+						t.Fatalf("missing %q: %s", want, buf.String())
+					}
+				}
+			case FormatCSV:
+				rows, err := csv.NewReader(&buf).ReadAll()
+				if err != nil || len(rows) != 4 {
+					t.Fatal(rows, err)
+				}
+				owner, status := slices.Index(rows[0], "owner_email"), slices.Index(rows[0], "resource_status")
+				if owner < 0 || status < 0 {
+					t.Fatal(rows[0])
+				}
+				for i, want := range []string{"PENDING", "RESOLVED", ""} {
+					if row := rows[i+1]; row[owner] != account.OwnerEmail || row[status] != want {
+						t.Fatal(row)
+					}
+				}
+			case FormatJSON:
+				var decoded awshealth.Result
+				if err := json.Unmarshal(buf.Bytes(), &decoded); err != nil || !decoded.OwnersIncluded || len(decoded.Events) != 1 || len(decoded.Events[0].Accounts) != 1 {
+					t.Fatal(decoded, err)
+				}
+				got := decoded.Events[0].Accounts[0]
+				if got.OwnerEmail != account.OwnerEmail || !slices.EqualFunc(got.Resources, account.Resources, func(a, b awshealth.Resource) bool { return a.Status == b.Status }) {
+					t.Fatal(got)
+				}
+			}
+		})
+	}
+}
+
 func TestUpcomingOwnerOutputPreservesMissingOwnersAndEmptyAccounts(t *testing.T) {
 	result := upcomingFixture()
 	result.OwnersIncluded, result.Complete = true, false
@@ -61,7 +112,7 @@ func TestUpcomingOwnerOutputPreservesMissingOwnersAndEmptyAccounts(t *testing.T)
 	result.Warnings = []awshealth.Warning{{PayerAccountID: "123456789012", EventARN: "event-1", AccountID: "111111111111", Operation: "account_owner", Message: "owner tag missing"}}
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		var buf bytes.Buffer
-		if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+		if err := WriteUpcomingLifecycleResult(&buf, format, result, true); err != nil {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"owner tag missing", "111111111111", "222222222222", "other@redhat.com", "public-event", "account_owner"} {
@@ -69,13 +120,17 @@ func TestUpcomingOwnerOutputPreservesMissingOwnersAndEmptyAccounts(t *testing.T)
 				t.Fatalf("format=%s missing %q: %s", format, want, buf.String())
 			}
 		}
-		if format == FormatPrettyPrint && (!strings.Contains(buf.String(), "Unknown") || !strings.Contains(buf.String(), "Resource lookup incomplete")) {
+		if format == FormatPrettyPrint && (!strings.Contains(buf.String(), "Unknown") || !strings.Contains(buf.String(), "Resource lookup incomplete") || !strings.Contains(buf.String(), "PENDING")) {
 			t.Fatal(buf.String())
 		}
 		if format == FormatCSV {
 			rows, err := csv.NewReader(&buf).ReadAll()
 			if err != nil || len(rows) != 5 || rows[1][13] != "" || rows[1][19] != "owner tag missing" || rows[2][13] != "other@redhat.com" || rows[3][13] != "" {
 				t.Fatal(rows, err)
+			}
+			status := slices.Index(rows[0], "resource_status")
+			if status < 0 || rows[1][status] != "PENDING" || rows[2][status] != "" || rows[3][status] != "" || rows[4][status] != "" {
+				t.Fatal(rows)
 			}
 		}
 	}
@@ -88,14 +143,14 @@ func TestUpcomingOwnerOutputSanitizesOwnerFields(t *testing.T) {
 	result.Events[0].Accounts[0].OwnerEmail = "\x1b[31mjdoe@redhat.com\x1b[0m"
 	result.Events[0].Accounts[0].OwnerNote = "\x1b[31mOwner tag fallback\x1b[0m"
 	var buf bytes.Buffer
-	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil || strings.Contains(buf.String(), "\x1b") {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result, false); err != nil || strings.Contains(buf.String(), "\x1b") {
 		t.Fatal(buf.String(), err)
 	}
 	result.Events[0].Accounts[0].OwnerEmail = "=formula"
 	result.Events[0].Accounts[0].OwnerError = "=error"
 	result.Events[0].Accounts[0].OwnerNote = "=note"
 	buf.Reset()
-	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result); err != nil {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result, false); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := csv.NewReader(&buf).ReadAll()
@@ -114,7 +169,7 @@ func TestUpcomingOwnerFallbackNote(t *testing.T) {
 	result.Events[0].Accounts = append(result.Events[0].Accounts, result.Events[0].Accounts[0])
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		var buf bytes.Buffer
-		if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+		if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
 			t.Fatal(err)
 		}
 		switch format {

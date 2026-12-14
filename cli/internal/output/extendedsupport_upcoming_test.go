@@ -31,7 +31,7 @@ func TestUpcomingLifecycleOutputPreservesHierarchyAndResourceIdentifiers(t *test
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		t.Run(string(format), func(t *testing.T) {
 			var buf bytes.Buffer
-			if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+			if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
 				t.Fatal(err)
 			}
 			text := buf.String()
@@ -77,7 +77,7 @@ func TestUpcomingLifecycleIncompleteAndEmptyAccountsRemainVisibleInEveryFormat(t
 	result.Warnings = []awshealth.Warning{{PayerAccountID: "123456789012", EventARN: "unmatched-event", AccountID: "222222222222", Operation: "event_details", Message: "Access denied"}}
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
 		var buf bytes.Buffer
-		if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+		if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
 			t.Fatal(err)
 		}
 		for _, value := range []string{"222222222222", "no-accounts", "unmatched-event", "Access denied"} {
@@ -101,29 +101,29 @@ func TestUpcomingLifecycleEmptyAndSanitizedOutput(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	var buf bytes.Buffer
 	result := awshealth.Result{Complete: true, Events: []awshealth.Event{}}
-	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil || !strings.Contains(buf.String(), "No matching upcoming") {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result, false); err != nil || !strings.Contains(buf.String(), "No matching upcoming") {
 		t.Fatal(buf.String(), err)
 	}
 	result = upcomingFixture()
 	result.Events[0].Description = "\x1b[31mUntrusted description\x1b[0m"
 	result.Events[0].Accounts[0].Resources[0].ResourceID = "=HYPERLINK(\"example\")"
 	buf.Reset()
-	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil || strings.Contains(buf.String(), "\x1b") {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result, false); err != nil || strings.Contains(buf.String(), "\x1b") {
 		t.Fatal(buf.String(), err)
 	}
 	buf.Reset()
-	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result); err != nil {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatCSV, result, false); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := csv.NewReader(&buf).ReadAll()
 	if err != nil || !strings.HasPrefix(rows[1][11], "'=HYPERLINK") {
 		t.Fatal(rows, err)
 	}
-	if err := WriteUpcomingLifecycleResult(&buf, Format("bad"), result); err == nil {
+	if err := WriteUpcomingLifecycleResult(&buf, Format("bad"), result, false); err == nil {
 		t.Fatal("invalid format accepted")
 	}
 	for _, format := range []Format{FormatPrettyPrint, FormatJSON, FormatCSV} {
-		if err := WriteUpcomingLifecycleResult(upcomingBrokenWriter{}, format, result); err == nil {
+		if err := WriteUpcomingLifecycleResult(upcomingBrokenWriter{}, format, result, false); err == nil {
 			t.Fatalf("write error hidden for %s", format)
 		}
 	}
@@ -136,7 +136,7 @@ func (upcomingBrokenWriter) Write([]byte) (int, error) { return 0, errors.New("w
 func TestUpcomingLifecyclePrettyPropagatesTableWriteErrors(t *testing.T) {
 	result := upcomingFixture()
 	var buf bytes.Buffer
-	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil {
+	if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result, false); err != nil {
 		t.Fatal(err)
 	}
 	writeErr := errors.New("write failed during table output")
@@ -161,7 +161,7 @@ func TestUpcomingLifecyclePrettyPropagatesTableWriteErrors(t *testing.T) {
 		} {
 			t.Run(section.name+"/"+failure.name, func(t *testing.T) {
 				w := &upcomingLimitedWriter{remaining: start + len(section.marker)/2, err: failure.err}
-				if err := WriteUpcomingLifecycleResult(w, FormatPrettyPrint, result); !errors.Is(err, failure.want) {
+				if err := WriteUpcomingLifecycleResult(w, FormatPrettyPrint, result, false); !errors.Is(err, failure.want) {
 					t.Fatalf("error = %v, want %v", err, failure.want)
 				}
 			})

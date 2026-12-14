@@ -937,10 +937,10 @@ finops extended-support upcoming --payer rh-control
 finops extended-support upcoming --payer rh-control,osd-staging-1 --format json -o upcoming.json
 finops extended-support upcoming --payer rh-control --service rds
 finops extended-support upcoming --payer rh-control --service rds,eks,lambda
-finops extended-support upcoming --payer rh-control --hide-resolved
+finops extended-support upcoming --payer rh-control --show-resolved
 finops extended-support upcoming --payer rh-control --owner
 finops extended-support upcoming --payer rh-control --owner --lookahead-days 90
-finops extended-support upcoming --payer rh-control --owner --hide-resolved=false
+finops extended-support upcoming --payer rh-control --owner --show-resolved=true
 finops extended-support upcoming --payer rh-control --regions us-east-1,global --format csv -o upcoming.csv
 ```
 
@@ -999,12 +999,13 @@ These events do not necessarily represent future Extended Support charges.
 Collection paginates `DescribeEventsForOrganization`,
 `DescribeAffectedAccountsForOrganization`, and `DescribeAffectedEntitiesForOrganization`,
 and retrieves descriptions/metadata through `DescribeEventDetailsForOrganization`.
-By default every returned resource status is retained, including `PENDING`, `RESOLVED`,
-and missing statuses. Use `--hide-resolved` to remove `RESOLVED` resources from every
-output format. Accounts whose resources are all confirmed resolved are also omitted,
-along with events whose affected accounts are all omitted. Resources with missing
-or other statuses, accounts with no resources or failed resource lookups, public
-events without affected accounts, and lookup warnings remain visible.
+Every output format hides `RESOLVED` resources by default, including in owner mode.
+Accounts whose resources are all confirmed resolved are also omitted, along with
+events whose affected accounts are all omitted. Use `--show-resolved` (equivalent
+to `--show-resolved=true`) to include those resources, accounts, and events.
+Resources with missing or other statuses, accounts with no resources or failed
+resource lookups, public events without affected accounts, and lookup warnings
+remain visible.
 A resource identifier can be an ID, ARN, or another service-specific
 entity value. The **Health entity ARN** is stored separately from the resource ID/ARN.
 AWS Health updates can lag behind remediation or resource deletion.
@@ -1028,12 +1029,12 @@ The fallback additionally requires `organizations:ListTagsForResource`. Missing
 operations contacts trigger fallback; permission errors, invalid contact emails,
 and other API failures remain visible as warnings and do not trigger fallback.
 
-Owner mode hides resolved content by default. Pass `--owner --hide-resolved=false`
-to include resolved resources. Event details, account IDs, and resource IDs remain
-in the report. Pretty-print replaces the resource `STATUS` column with `OWNER`.
+Pretty-print with `--owner` shows the `OWNER` column. Combine `--owner` with
+`--show-resolved` to show both `OWNER` and resource `STATUS`.
 Fallback values have an asterisk and a short note: "No operations contact; using
-account owner tag." CSV replaces `resource_status` with `owner_email` and adds
-`owner_error` and `owner_note`. JSON adds `owners_included: true` and per-account
+account owner tag." In owner mode, CSV includes `owner_email`, `owner_error`, and
+`owner_note`. With both flags, CSV also includes `resource_status`.
+JSON adds `owners_included: true` and per-account
 `owner_email`/`owner_error`/`owner_note` fields while retaining resource status.
 For fallback accounts, `owner_email` contains the owner tag value directly.
 Contact lookup failures, missing or empty fallback owner tags, and tag lookup

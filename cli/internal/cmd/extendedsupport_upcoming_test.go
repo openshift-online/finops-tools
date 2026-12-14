@@ -68,26 +68,27 @@ func TestUpcomingRequiresPayerAndRejectsInventoryFlags(t *testing.T) {
 	}
 }
 
-func TestUpcomingOwnerDefaultsAndResolvedOverride(t *testing.T) {
+func TestUpcomingResolvedVisibility(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		args          []string
 		owner, hidden bool
 	}{
-		{name: "default"},
-		{name: "hide resolved", args: []string{"--hide-resolved"}, hidden: true},
+		{name: "default", hidden: true},
+		{name: "show resolved", args: []string{"--show-resolved"}},
+		{name: "explicitly show resolved", args: []string{"--show-resolved=true"}},
+		{name: "explicitly hide resolved", args: []string{"--show-resolved=false"}, hidden: true},
 		{name: "owner", args: []string{"--owner"}, owner: true, hidden: true},
-		{name: "owner keeps resolved", args: []string{"--owner", "--hide-resolved=false"}, owner: true},
-		{name: "override before owner", args: []string{"--hide-resolved=false", "--owner"}, owner: true},
-		{name: "owner explicitly hides resolved", args: []string{"--owner", "--hide-resolved"}, owner: true, hidden: true},
-		{name: "owner disabled", args: []string{"--owner=false"}},
+		{name: "owner shows resolved", args: []string{"--owner", "--show-resolved=true"}, owner: true},
+		{name: "override before owner", args: []string{"--show-resolved", "--owner"}, owner: true},
+		{name: "owner explicitly hides resolved", args: []string{"--owner", "--show-resolved=false"}, owner: true, hidden: true},
+		{name: "owner disabled", args: []string{"--owner=false"}, hidden: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := testUpcomingCommand(t, append([]string{"--payer", "payer"}, tc.args...)...)
 			f := &extendedSupportUpcomingFlags{}
-			// Use parsed flags to check the owner default and explicit overrides.
 			f.owner, _ = cmd.Flags().GetBool("owner")
-			f.hideResolved, _ = cmd.Flags().GetBool("hide-resolved")
+			f.showResolved, _ = cmd.Flags().GetBool("show-resolved")
 			f.workers, _ = cmd.Flags().GetInt("workers")
 			f.payer, f.format, f.requestInterval = "payer", "json", time.Second
 			q, _, err := f.query(cmd)
@@ -103,13 +104,16 @@ func TestUpcomingIsIndependentSiblingOfList(t *testing.T) {
 	if err != nil || registered.Name() != "upcoming" || registered.Parent() != extendedSupportCmd {
 		t.Fatal(registered, err)
 	}
-	for _, flag := range []string{"upcoming", "health-request-interval"} {
+	if registered.Flags().Lookup("hide-resolved") != nil {
+		t.Fatal("upcoming still exposes --hide-resolved")
+	}
+	for _, flag := range []string{"upcoming", "health-request-interval", "show-resolved"} {
 		if extendedSupportListCmd.Flags().Lookup(flag) != nil {
 			t.Fatalf("list still exposes --%s", flag)
 		}
 	}
 	previousPayer, previousServices, previousFormat := extendedSupportListPayer, extendedSupportListServices, extendedSupportListFormat
-	first := testUpcomingCommand(t, "--payer", "first", "--services", "lambda", "--format", "json", "--health-request-interval", "2s", "--hide-resolved", "--owner", "--lookahead-days", "90")
+	first := testUpcomingCommand(t, "--payer", "first", "--services", "lambda", "--format", "json", "--health-request-interval", "2s", "--show-resolved", "--owner", "--lookahead-days", "90")
 	if err := first.PreRunE(first, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -120,10 +124,10 @@ func TestUpcomingIsIndependentSiblingOfList(t *testing.T) {
 	services, _ := second.Flags().GetString("services")
 	format, _ := second.Flags().GetString("format")
 	interval, _ := second.Flags().GetDuration("health-request-interval")
-	hideResolved, _ := second.Flags().GetBool("hide-resolved")
+	showResolved, _ := second.Flags().GetBool("show-resolved")
 	owner, _ := second.Flags().GetBool("owner")
 	lookahead, _ := second.Flags().GetInt("lookahead-days")
-	if services != "" || format != "pretty-print" || interval != 100*time.Millisecond || hideResolved || owner || lookahead != 0 {
+	if services != "" || format != "pretty-print" || interval != 100*time.Millisecond || showResolved || owner || lookahead != 0 {
 		t.Fatal("upcoming command instances share flag values")
 	}
 	if extendedSupportListPayer != previousPayer || extendedSupportListServices != previousServices || extendedSupportListFormat != previousFormat {
@@ -245,5 +249,13 @@ func TestUpcomingAllExcludedRegionsSkipsAuthentication(t *testing.T) {
 	var result awshealth.Result
 	if err := json.Unmarshal(cmd.OutOrStdout().(*bytes.Buffer).Bytes(), &result); err != nil || !result.Complete || len(result.Events) != 0 {
 		t.Fatal(result, err)
+	}
+	cmd = testUpcomingCommand(t, "--payer", "payer", "--regions", "us-east-1", "--skip-regions", "us-east-1", "--format", "csv", "--owner", "--show-resolved")
+	if err := cmd.RunE(cmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	header := strings.TrimSpace(cmd.OutOrStdout().(*bytes.Buffer).String())
+	if !strings.Contains(header, ",owner_email,") || !strings.HasSuffix(header, ",resource_status") {
+		t.Fatal(header)
 	}
 }

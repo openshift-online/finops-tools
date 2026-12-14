@@ -25,7 +25,7 @@ var (
 type extendedSupportUpcomingFlags struct {
 	payer, service, services, regions, format, output string
 	skipRegions                                       []string
-	quiet, hideResolved, owner                        bool
+	quiet, showResolved, owner                        bool
 	workers, lookaheadDays                            int
 	requestInterval                                   time.Duration
 }
@@ -51,14 +51,14 @@ Health directly across all services by default. --service filters lifecycle even
 by AWS Health service code (for example rds or rds,eks,lambda); opensearch maps to ES.
 --services is an alias; use one spelling per command.
 --regions/--skip-regions filter event regions; use global for global events.
-All reported resource statuses are retained by default. --hide-resolved removes
-RESOLVED resources and accounts/events containing only resolved resources. Missing
-statuses, empty lookups, public events, and incomplete results remain visible.
+By default, RESOLVED resources and accounts/events containing only resolved
+resources are hidden. Use --show-resolved to include them. Missing statuses,
+empty lookups, public events, and incomplete results remain visible.
 --owner retrieves each affected account's OPERATIONS alternate contact email and
-replaces the resource status column with that address. If no operations contact
+shows it in an owner column. Combining --owner with --show-resolved shows both
+owner and resource status columns in pretty-print and CSV. If no operations contact
 is configured, it uses the Organizations owner tag and marks the fallback with a
 small note. The fallback displays the owner tag value without adding an email domain.
-Owner mode hides resolved content unless --hide-resolved=false is explicitly set.
 It uses payer credentials and requires account:GetAlternateContact plus Account
 Management trusted access for member accounts. Fallback needs organizations:ListTagsForResource.
 No member-account roles are assumed. Access errors do not trigger fallback and
@@ -79,10 +79,10 @@ No billing queries or member resource scans are performed.`,
 		Example: `  finops extended-support upcoming --payer rh-control
   finops extended-support upcoming --payer rh-control,osd-staging-1 --format json
   finops extended-support upcoming --payer rh-control --service rds
-  finops extended-support upcoming --payer rh-control --hide-resolved
+  finops extended-support upcoming --payer rh-control --show-resolved
   finops extended-support upcoming --payer rh-control --owner
   finops extended-support upcoming --payer rh-control --owner --lookahead-days 90
-  finops extended-support upcoming --payer rh-control --owner --hide-resolved=false
+  finops extended-support upcoming --payer rh-control --owner --show-resolved=true
   finops extended-support upcoming --payer rh-control --service rds,eks,lambda
   finops extended-support upcoming --payer rh-control --health-request-interval 2s
   finops extended-support upcoming --payer rh-control --format csv -o upcoming.csv`,
@@ -97,7 +97,7 @@ No billing queries or member resource scans are performed.`,
 	cmd.Flags().StringVar(&f.service, "service", "", "Filter lifecycle events by Health service code(s), comma-separated (default: all; opensearch maps to ES)")
 	cmd.Flags().StringVar(&f.services, "services", "", "Alias for --service")
 	cmd.Flags().StringVar(&f.regions, "regions", "", "Limit events to comma-separated AWS regions, including global (default: all event regions)")
-	cmd.Flags().BoolVar(&f.hideResolved, "hide-resolved", false, "Hide RESOLVED resources and accounts/events containing only resolved resources (default: true with --owner)")
+	cmd.Flags().BoolVar(&f.showResolved, "show-resolved", false, "Include RESOLVED resources and accounts/events containing only resolved resources")
 	cmd.Flags().BoolVar(&f.owner, "owner", false, "Show operations contact emails instead of resource statuses; fall back to account owner tags when no contact is configured")
 	cmd.Flags().IntVar(&f.lookaheadDays, "lookahead-days", 0, "Only include events starting within the next N days, inclusive (positive integer; default: all future events)")
 	bindSkipRegionsFlag(cmd, &f.skipRegions)
@@ -115,14 +115,11 @@ No billing queries or member resource scans are performed.`,
 func (f *extendedSupportUpcomingFlags) query(cmd *cobra.Command) (awshealth.Query, []string, error) {
 	q := awshealth.Query{
 		Now: extendedSupportUpcomingNow().UTC(), Workers: f.workers, RequestInterval: f.requestInterval,
-		HideResolved: f.hideResolved, IncludeOwners: f.owner,
+		HideResolved: !f.showResolved, IncludeOwners: f.owner,
 		LookaheadDays: f.lookaheadDays,
 	}
 	if f.lookaheadDays < 0 || (cmd.Flags().Changed("lookahead-days") && f.lookaheadDays == 0) {
 		return q, nil, fmt.Errorf("--lookahead-days must be a positive integer")
-	}
-	if f.owner && !cmd.Flags().Changed("hide-resolved") {
-		q.HideResolved = true
 	}
 	if q.RequestInterval <= 0 {
 		return q, nil, fmt.Errorf("--health-request-interval must be positive")
@@ -219,5 +216,5 @@ func (f *extendedSupportUpcomingFlags) run(cmd *cobra.Command) error {
 	if closeOut != nil {
 		defer closeOut()
 	}
-	return output.WriteUpcomingLifecycleResult(out, format, result)
+	return output.WriteUpcomingLifecycleResult(out, format, result, f.showResolved)
 }

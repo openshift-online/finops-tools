@@ -26,7 +26,7 @@ func upcomingDescriptionSummary(description string) string {
 	return description
 }
 
-func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
+func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result, showStatus bool) error {
 	s := newStyler(w)
 	if _, err := fmt.Fprintf(w, "Upcoming planned lifecycle events: %d\nAs of: %s\n", len(result.Events), upcomingTime(&result.AsOf)); err != nil {
 		return err
@@ -91,11 +91,14 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 		// tablewriter discards write errors, so render into memory before writing to w.
 		var tableOutput bytes.Buffer
 		table := newExtendedSupportTable(&tableOutput)
-		lastColumn := "STATUS"
+		header := []string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "RESOURCE ID / ARN")}
 		if result.OwnersIncluded {
-			lastColumn = "OWNER"
+			header = append(header, cell(s, s.bold, "OWNER"))
 		}
-		table.SetHeader([]string{cell(s, s.bold, "ACCOUNT"), cell(s, s.bold, "RESOURCE ID / ARN"), cell(s, s.bold, lastColumn)})
+		if showStatus {
+			header = append(header, cell(s, s.bold, "STATUS"))
+		}
+		table.SetHeader(header)
 		for _, account := range event.Accounts {
 			owner := ""
 			if result.OwnersIncluded {
@@ -110,12 +113,22 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 					}
 				}
 			}
+			appendRow := func(resource, status string) {
+				row := []string{SanitizeTerminal(account.AccountID), SanitizeTerminal(resource)}
+				if result.OwnersIncluded {
+					row = append(row, SanitizeTerminal(owner))
+				}
+				if showStatus {
+					row = append(row, SanitizeTerminal(status))
+				}
+				table.Append(row)
+			}
 			if len(account.Resources) == 0 {
 				message := "No resources reported"
 				if !account.ResourcesComplete {
 					message = "Resource lookup incomplete"
 				}
-				table.Append([]string{SanitizeTerminal(account.AccountID), message, SanitizeTerminal(owner)})
+				appendRow(message, "")
 			}
 			for _, resource := range account.Resources {
 				id := resource.ResourceID
@@ -126,10 +139,7 @@ func writeUpcomingLifecyclePretty(w io.Writer, result awshealth.Result) error {
 				if status == "" {
 					status = "Not reported"
 				}
-				if result.OwnersIncluded {
-					status = owner
-				}
-				table.Append([]string{SanitizeTerminal(account.AccountID), SanitizeTerminal(id), SanitizeTerminal(status)})
+				appendRow(id, status)
 			}
 		}
 		table.Render()

@@ -38,7 +38,7 @@ func TestUpcomingLifecyclePrettySummarizesDescription(t *testing.T) {
 			result := upcomingFixture()
 			result.Events[0].Description = tc.description
 			var buf bytes.Buffer
-			if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result); err != nil {
+			if err := WriteUpcomingLifecycleResult(&buf, FormatPrettyPrint, result, false); err != nil {
 				t.Fatal(err)
 			}
 			// The description follows the event ARN and precedes the account table.
@@ -59,13 +59,13 @@ func TestUpcomingLifecyclePrettySummaryPreservesFullExportedDescriptions(t *test
 	result.Events[0].Description = upcomingDescriptionExample
 	result.Events[0].Accounts[0].Description = upcomingDescriptionExample
 	var pretty bytes.Buffer
-	if err := WriteUpcomingLifecycleResult(&pretty, FormatPrettyPrint, result); err != nil {
+	if err := WriteUpcomingLifecycleResult(&pretty, FormatPrettyPrint, result, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, format := range []Format{FormatJSON, FormatCSV} {
 		t.Run(string(format), func(t *testing.T) {
 			var buf bytes.Buffer
-			if err := WriteUpcomingLifecycleResult(&buf, format, result); err != nil {
+			if err := WriteUpcomingLifecycleResult(&buf, format, result, false); err != nil {
 				t.Fatal(err)
 			}
 			if format == FormatJSON {
