@@ -97,7 +97,7 @@ No billing queries or member resource scans are performed.`,
 	cmd.Flags().StringVar(&f.services, "services", "", "Alias for --service")
 	cmd.Flags().StringVar(&f.regions, "regions", "", "Limit events to comma-separated AWS regions, including global (default: all event regions)")
 	cmd.Flags().BoolVar(&f.showResolved, "show-resolved", false, "Include RESOLVED resources and accounts/events containing only resolved resources")
-	cmd.Flags().BoolVar(&f.owner, "owner", false, "Show operations contact emails instead of resource statuses; fall back to account owner tags when no contact is configured")
+	cmd.Flags().BoolVar(&f.owner, "owner", false, "Show operations contact emails alongside resource statuses; fall back to account owner tags when no contact is configured")
 	cmd.Flags().IntVar(&f.lookaheadDays, "lookahead-days", 0, "Only include events starting within the next N days, inclusive (positive integer; default: all future events)")
 	bindSkipRegionsFlag(cmd, &f.skipRegions)
 	cmd.Flags().Lookup("skip-regions").Usage = "Exclude event regions, including global (comma-separated or repeatable; overrides --regions)"
