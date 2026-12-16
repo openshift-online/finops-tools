@@ -438,6 +438,31 @@ func TestRowKinds(t *testing.T) {
 	}
 }
 
+func TestRowSubRejectsParentWithoutCells(t *testing.T) {
+	tb := twoColTable()
+	tb.Rows = []Row{
+		{Cells: []Cell{{Text: "Production", RowSpan: 2, ColSpan: 2}}},
+		{Kind: RowNormal}, // all columns are covered by the preceding rowspan
+		{Kind: RowSub, Cells: []Cell{{Text: "detail", ColSpan: 2}}},
+	}
+	for _, vm := range []struct {
+		partial string
+		value   any
+	}{
+		{"section_table", tb},
+		{"section_figure", Figure{Table: &tb}},
+	} {
+		t.Run(vm.partial, func(t *testing.T) {
+			r := tableReport(tb)
+			s := &r.Panels[0].Sections[0]
+			s.Partial, s.VM = vm.partial, vm.value
+			if err := Validate(r); err == nil || !strings.Contains(err.Error(), `section "s-account": table row 3: RowSub requires a parent row with at least one cell`) {
+				t.Fatalf("Validate = %v, want an error identifying the unreachable detail row", err)
+			}
+		})
+	}
+}
+
 // TestEmptyTableRendersHeaderAndStrip covers Review Focus 1: a table with no
 // rows is a real state, not a panic. The scroller carries neither a max-height
 // nor a tabindex: both belong to the script, which sets them only when the

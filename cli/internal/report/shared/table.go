@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"fmt"
 	"html/template"
 	"strings"
 	"unicode"
@@ -55,7 +56,7 @@ type RowKind int
 const (
 	RowNormal RowKind = iota
 	RowTotal          // tr.tot — pinned last, never sorted
-	RowSub            // tr.sub — a disclosure row, travels with the row above
+	RowSub            // tr.sub — follows a non-detail row with a cell for its disclosure button
 )
 
 // Row is one body row.
@@ -78,7 +79,7 @@ type Cell struct {
 	Class   string        // "k" | "n" | "q" | "c" | ""
 	Gloss   string        // rendered as <span class="d">, stripped from exports (R-7.8)
 	Rank    string        // rendered as <span class="rank num">, stripped from exports (R-7.8)
-	DataX   string        // data-x for a cell whose value is drawn, not written (R-7.8)
+	DataX   string        // raw decimal value (exponent notation allowed) for a drawn cell (R-7.8)
 	Tone    string        // "bad" | "good" | "" — the result of Tone(direction, polarity)
 	HTML    template.HTML // pre-rendered inner markup; Text is ignored when set
 	RowSpan int
@@ -235,6 +236,18 @@ func (t Table) ViewModel(anchorID string) tableVM {
 		vm.Filter = newFilterVM(vm.ID, *t.Filter)
 	}
 	return vm
+}
+
+func validateTableRows(rows []Row) error {
+	parentHasCells := false
+	for i, row := range rows {
+		if row.Kind != RowSub {
+			parentHasCells = len(row.Cells) > 0
+		} else if !parentHasCells {
+			return fmt.Errorf("table row %d: RowSub requires a parent row with at least one cell", i+1)
+		}
+	}
+	return nil
 }
 
 // hasRowSpan reports whether any body cell spans rows (R-6.13).

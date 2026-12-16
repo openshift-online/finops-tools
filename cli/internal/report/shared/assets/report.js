@@ -61,9 +61,9 @@
   // for Compact and applyCap).
   function numOf(s) {
     var t = String(s).replace(/[,$\s%▴▾]/g, '').replace(/^\+/, '').replace(/−/g, '-');
-    var m = /^(-?(?:\d+\.?\d*|\.\d+))([KMB])?$/.exec(t);
+    var m = /^(-?(?:\d+\.?\d*|\.\d+))(?:([KMB])|([eE][+-]?\d+))?$/.exec(t);
     if (!m) return null;
-    var exponent = m[2] === 'K' ? 'e3' : m[2] === 'M' ? 'e6' : m[2] === 'B' ? 'e9' : '';
+    var exponent = m[2] === 'K' ? 'e3' : m[2] === 'M' ? 'e6' : m[2] === 'B' ? 'e9' : m[3] || '';
     var n = Number(m[1] + exponent);
     return isFinite(n) ? n : null;
   }
@@ -500,7 +500,8 @@
         each(body.rows, function (r) { applyRow(r, true); });
       } else {
         filterRowGroups(body.rows, rowSpanOf, function (r) {
-          return isDataRow(r) && r.textContent.toLowerCase().indexOf(q) !== -1;
+          // A pinned total keeps the rows that supply its spanning cells visible.
+          return isDataRow(r) ? r.textContent.toLowerCase().indexOf(q) !== -1 : r.classList.contains('tot');
         }, applyRow);
       }
       if (out) {
@@ -551,9 +552,6 @@
     }
 
     var current = tabs[0];
-    each(tabs, function (t) {
-      if (t.getAttribute('aria-selected') === 'true') current = t;
-    });
 
     function panelOf(tab) { return el(tab.getAttribute('aria-controls')); }
     var rail = document.querySelectorAll('.contents [data-rail-panel]');
@@ -580,6 +578,23 @@
       measure(); // the revealed panel's tables measured to nothing while hidden
     }
 
+    function selectFragment() {
+      var id = window.location.hash.slice(1);
+      // Read the hash directly: :target is not set yet at startup in WebKit.
+      try { id = decodeURIComponent(id); } catch (_) { /* Keep a malformed fragment literal. */ }
+      var target = id ? el(id) : null;
+      for (var i = 0; target && i < tabs.length; i++) {
+        var panel = panelOf(tabs[i]);
+        if (panel && panel.contains(target)) {
+          select(tabs[i]);
+          // The browser may have tried to scroll while this panel was hidden.
+          target.scrollIntoView();
+          return;
+        }
+      }
+      select(tabs[0]);
+    }
+
     each(tabs, function (t, i) {
       t.addEventListener('click', function () { select(t); });
       t.addEventListener('keydown', function (e) {
@@ -595,7 +610,8 @@
       });
     });
 
-    select(current);
+    selectFragment();
+    window.addEventListener('hashchange', selectFragment);
 
     // R-11.5: a PDF carries every scope. report.css's @media print block has
     // no scope rules, because the hiding is a script concern — so this is what

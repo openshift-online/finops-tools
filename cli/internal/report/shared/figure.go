@@ -65,7 +65,7 @@ type Series struct {
 
 // LineChart is the input for a line chart: a rate over time (R-4.14).
 type LineChart struct {
-	Title   string // becomes the SVG's <title>; required (R-6.16)
+	Title   string // becomes the SVG's <title>; required when the chart has points (R-6.16)
 	XLabels []string
 	Series  []Series
 	YTicks  []Tick
@@ -229,6 +229,9 @@ func lineChartDomain(c LineChart) (low, high float64, slots int, err error) {
 		low, high = min(low, tick.Value), max(high, tick.Value)
 	}
 	if slots != 0 {
+		if strings.TrimSpace(c.Title) == "" {
+			return 0, 0, 0, errors.New("line chart with points requires a title (R-6.16)")
+		}
 		slots = max(slots, len(c.XLabels))
 	}
 	if c.Zero {

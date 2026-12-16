@@ -87,7 +87,7 @@ type Report struct {
 
 // Validate reports every structural violation it can see, as a joined error:
 // the shape of the panels, scopes and sections, and the existence of every
-// partial a section names, including the table and chart contract for figures.
+// partial a section names, including the contracts for tables and charts.
 func Validate(r Report) error {
 	var errs []error
 
@@ -211,15 +211,24 @@ func Validate(r Report) error {
 		if s.Partial != "" && templates.Lookup(s.Partial) == nil {
 			errs = append(errs, fmt.Errorf("section %q names undefined partial %q (R-2.5)", s.ID, s.Partial))
 		}
-		if f, ok := s.VM.(Figure); ok {
-			if f.Table == nil {
+		var rows []Row
+		switch vm := s.VM.(type) {
+		case Table:
+			rows = vm.Rows
+		case Figure:
+			if vm.Table == nil {
 				errs = append(errs, fmt.Errorf("section %q Figure has nil Table (R-6.17)", s.ID))
+			} else {
+				rows = vm.Table.Rows
 			}
-			if f.Chart != nil {
-				if err := ValidateLineChart(*f.Chart); err != nil {
+			if vm.Chart != nil {
+				if err := ValidateLineChart(*vm.Chart); err != nil {
 					errs = append(errs, fmt.Errorf("section %q: %w", s.ID, err))
 				}
 			}
+		}
+		if err := validateTableRows(rows); err != nil {
+			errs = append(errs, fmt.Errorf("section %q: %w", s.ID, err))
 		}
 	}
 

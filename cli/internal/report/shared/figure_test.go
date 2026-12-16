@@ -175,7 +175,6 @@ func TestLineChartAllNegativeIncludesZero(t *testing.T) {
 // shell (Review Focus 1).
 func TestLineChartNoDataRendersNothingBroken(t *testing.T) {
 	c := LineChart{
-		Title:   "No data",
 		XLabels: []string{},
 		Series:  []Series{{Label: "S", Values: []float64{}, EndRaw: ""}},
 		YTicks:  []Tick{},
@@ -394,6 +393,22 @@ func TestFigureRequiresATable(t *testing.T) {
 	}
 }
 
+func TestFigureChartWithPointsRequiresATitle(t *testing.T) {
+	for _, title := range []string{"", " \t"} {
+		r := singlePanelReport()
+		s := &r.Panels[0].Sections[0]
+		s.Partial = "section_figure"
+		s.VM = Figure{
+			Title: "Visible figure heading",
+			Chart: &LineChart{Title: title, Series: []Series{{Values: []float64{1}}}},
+			Table: &Table{Cols: []Col{{Head: "Month"}}},
+		}
+		if err := Validate(r); err == nil || !strings.Contains(err.Error(), "line chart with points requires a title (R-6.16)") {
+			t.Errorf("Validate with chart title %q = %v, want a chart title error", title, err)
+		}
+	}
+}
+
 func TestValidateRejectsPointerFigure(t *testing.T) {
 	r := singlePanelReport()
 	s := &r.Panels[0].Sections[0]
@@ -406,6 +421,7 @@ func TestValidateRejectsPointerFigure(t *testing.T) {
 
 func TestLineChartSharesAxisAcrossSparseSeries(t *testing.T) {
 	c := LineChart{
+		Title:   "Sparse series",
 		XLabels: []string{"Jan", "Feb", "Mar"},
 		Series:  []Series{{Label: "Empty"}, {Values: []float64{40, 60}}},
 		YTicks:  []Tick{{Value: 0}, {Value: 100}},
@@ -420,7 +436,7 @@ func TestLineChartSharesAxisAcrossSparseSeries(t *testing.T) {
 
 func TestChartsRejectNonFiniteValues(t *testing.T) {
 	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		c := LineChart{Series: []Series{{Values: []float64{5, v}}}}
+		c := LineChart{Title: "Non-finite series", Series: []Series{{Values: []float64{5, v}}}}
 		if err := ValidateLineChart(c); err == nil || LineChartSVG(c) != "" {
 			t.Errorf("chart accepted non-finite value %v", v)
 		}
@@ -632,10 +648,7 @@ func TestValidateLineChartWiredThroughValidate(t *testing.T) {
 	}
 }
 
-// TestEveryPathAndCircleHasNonEmptyStrokeOrFill asserts every <path> and
-// <circle> a rendered chart emits carries a non-empty stroke/fill. This test
-// would have caught the defect where a Series with no Color rendered invisibly.
-// Mutation: blank the palette lookup and confirm it fails.
+// Every plotted line and point needs an explicit color to be visible as intended.
 func TestEveryPathAndCircleHasNonEmptyStrokeOrFill(t *testing.T) {
 	c := LineChart{
 		Title:   "Two series",
@@ -648,47 +661,24 @@ func TestEveryPathAndCircleHasNonEmptyStrokeOrFill(t *testing.T) {
 		Zero:   true,
 	}
 
-	svg := LineChartSVG(c)
-	s := string(svg)
-
-	// Find all <path> elements and check stroke
-	searchPos := 0
-	for {
-		idx := strings.Index(s[searchPos:], "<path")
-		if idx < 0 {
-			break
+	doc := parseDoc(t, string(LineChartSVG(c)))
+	for _, want := range []struct {
+		tag   string
+		attr  string
+		count int
+	}{
+		{"path", "stroke", 2},
+		{"circle", "fill", 4},
+	} {
+		nodes := doc.Find("svg " + want.tag)
+		if got := nodes.Length(); got != want.count {
+			t.Errorf("rendered %d <%s> elements, want %d", got, want.tag, want.count)
 		}
-		pathStart := searchPos + idx
-		pathEnd := strings.Index(s[pathStart:], "/>")
-		if pathEnd < 0 {
-			break
+		for i, node := range nodes.EachIter() {
+			if v, _ := node.Attr(want.attr); strings.TrimSpace(v) == "" {
+				t.Errorf("<%s> %d has no nonempty %s", want.tag, i+1, want.attr)
+			}
 		}
-		pathTag := s[pathStart : pathStart+pathEnd]
-
-		if strings.Contains(pathTag, `stroke=""`) {
-			t.Errorf("<path> has empty stroke: %s", pathTag)
-		}
-		searchPos = pathStart + pathEnd + 2
-	}
-
-	// Find all <circle> elements and check fill
-	searchPos = 0
-	for {
-		idx := strings.Index(s[searchPos:], "<circle")
-		if idx < 0 {
-			break
-		}
-		circleStart := searchPos + idx
-		circleEnd := strings.Index(s[circleStart:], "/>")
-		if circleEnd < 0 {
-			break
-		}
-		circleTag := s[circleStart : circleStart+circleEnd]
-
-		if strings.Contains(circleTag, `fill=""`) {
-			t.Errorf("<circle> has empty fill: %s", circleTag)
-		}
-		searchPos = circleStart + circleEnd + 2
 	}
 }
 

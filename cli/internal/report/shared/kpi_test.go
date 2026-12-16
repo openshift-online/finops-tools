@@ -18,20 +18,21 @@ func TestKPIToneFollowsPolarity(t *testing.T) {
 	report.Panels[0].Sections[0].Partial = "section_kpis"
 
 	tests := []struct {
-		name     string
-		polarity Polarity
-		delta    float64
-		wantTone string // "bad", "good", or "" for none
+		name           string
+		polarity       Polarity
+		delta          float64
+		wantTone       string
+		wantComparison string
 	}{
-		{"HigherIsWorse +1", HigherIsWorse, 1000.0, "bad"},
-		{"HigherIsWorse -1", HigherIsWorse, -1000.0, "good"},
-		{"HigherIsWorse 0", HigherIsWorse, 0.0, ""},
-		{"HigherIsBetter +1", HigherIsBetter, 1000.0, "good"},
-		{"HigherIsBetter -1", HigherIsBetter, -1000.0, "bad"},
-		{"HigherIsBetter 0", HigherIsBetter, 0.0, ""},
-		{"Neutral +1", Neutral, 5.0, ""},
-		{"Neutral -1", Neutral, -5.0, ""},
-		{"Neutral 0", Neutral, 0.0, ""},
+		{"HigherIsWorse increase", HigherIsWorse, 1000, "bad", "+$1K"},
+		{"HigherIsWorse decrease", HigherIsWorse, -1000, "good", "−$1K"},
+		{"HigherIsWorse zero", HigherIsWorse, 0, "", ""},
+		{"HigherIsBetter increase", HigherIsBetter, 1000, "good", "+$1K"},
+		{"HigherIsBetter decrease", HigherIsBetter, -1000, "bad", "−$1K"},
+		{"HigherIsBetter zero", HigherIsBetter, 0, "", ""},
+		{"Neutral increase", Neutral, 5, "", "+$5"},
+		{"Neutral decrease", Neutral, -5, "", "−$5"},
+		{"Neutral zero", Neutral, 0, "", ""},
 	}
 
 	for _, tt := range tests {
@@ -49,33 +50,15 @@ func TestKPIToneFollowsPolarity(t *testing.T) {
 				Polarity:   tt.polarity,
 			}}}
 
-			doc := renderString(t, report)
-			// Search the full document, not a region, since .kpiband contains nested divs
-			kpiRegion := doc
-
-			if tt.wantTone == "" {
-				// Neutral or zero: should have neither bad nor good
-				if strings.Contains(kpiRegion, `class="bad"`) {
-					t.Errorf("neutral/zero KPI rendered with class=\"bad\":\n%s", kpiRegion)
-				}
-				if strings.Contains(kpiRegion, `class="good"`) {
-					t.Errorf("neutral/zero KPI rendered with class=\"good\":\n%s", kpiRegion)
-				}
-				// The comparison value should still be present if delta != 0
-				if tt.delta != 0 && !strings.Contains(kpiRegion, tt.wantTone) {
-					// Actually for neutral we just want to see the sign
-					if tt.delta > 0 && !strings.Contains(kpiRegion, "+") {
-						t.Errorf("neutral positive delta missing + sign")
-					}
-					if tt.delta < 0 && !strings.Contains(kpiRegion, sfmt.Minus) {
-						t.Errorf("neutral negative delta missing minus sign")
-					}
-				}
-			} else {
-				// Should have exactly the expected tone class
-				want := `class="` + tt.wantTone + `"`
-				if !strings.Contains(kpiRegion, want) {
-					t.Errorf("missing %s in KPI:\n%s", want, kpiRegion)
+			card := parseDoc(t, renderString(t, report)).Find(".kpiband .kpi")
+			comparison := card.Find(".k-sub")
+			if got := comparison.Text(); got != tt.wantComparison {
+				t.Errorf("comparison = %q, want %q", got, tt.wantComparison)
+			}
+			for _, tone := range []string{"bad", "good"} {
+				want := tone == tt.wantTone
+				if got := comparison.Find("."+tone).Length() != 0; got != want {
+					t.Errorf("comparison class %q present = %t, want %t", tone, got, want)
 				}
 			}
 		})
@@ -95,26 +78,15 @@ func TestKPIWithNoValue(t *testing.T) {
 		// Comparison is nil
 	}}}
 
-	doc := renderString(t, report)
-	// Search the full document, not a region, since .kpiband contains nested divs
-	kpiRegion := doc
-
-	// Should render the absent value character
-	if !strings.Contains(kpiRegion, sfmt.Absent) {
-		t.Errorf("KPI with no value did not render %q (Absent):\n%s", sfmt.Absent, kpiRegion)
+	card := parseDoc(t, renderString(t, report)).Find(".kpiband .kpi")
+	if got := card.Find(".k-value").Text(); got != sfmt.Absent {
+		t.Errorf("missing KPI value = %q, want %q", got, sfmt.Absent)
 	}
-
-	// Should have the .na class
-	if !regexp.MustCompile(`class="kpi[^"]*\bna\b`).MatchString(kpiRegion) {
-		t.Errorf("KPI with no value did not get .na class:\n%s", kpiRegion)
+	if !card.HasClass("na") {
+		t.Error("missing KPI value did not get .na")
 	}
-
-	// Should have NO tone class
-	if strings.Contains(kpiRegion, `class="bad"`) {
-		t.Errorf("absent-value KPI rendered with class=\"bad\":\n%s", kpiRegion)
-	}
-	if strings.Contains(kpiRegion, `class="good"`) {
-		t.Errorf("absent-value KPI rendered with class=\"good\":\n%s", kpiRegion)
+	if card.Find(".bad, .good").Length() != 0 {
+		t.Error("missing KPI value got a tone class")
 	}
 }
 

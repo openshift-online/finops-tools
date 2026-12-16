@@ -83,6 +83,17 @@ test('numOf requires the whole string to parse, not a numeric prefix', () => {
   assert.equal(numOf('-'), null, 'a lone sign is not a number');
 });
 
+test('numOf parses finite decimal exponents without accepting expressions', () => {
+  assert.equal(numOf('1e-7'), numOf('0.0000001'));
+  assert.equal(numOf('+2E+3'), 2000);
+  assert.equal(cellText('1.00E-7', true), '1e-7');
+  assert.equal(numOf('-2.5e-3'), -0.0025);
+  assert.equal(numOf('1e309'), null);
+  assert.equal(numOf('1e2K'), null);
+  assert.equal(numOf('1e2+3'), null);
+  assert.equal(numOf('1e+'), null);
+});
+
 /* ── csvCell: R-7.10 quoting ─────────────────────────────────────────────── */
 
 test('csvCell quotes only what needs quoting', () => {
