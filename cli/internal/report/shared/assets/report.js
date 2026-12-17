@@ -578,6 +578,8 @@
       measure(); // the revealed panel's tables measured to nothing while hidden
     }
 
+    // Selects the scope containing the fragment's target and reports whether
+    // there was one. Shared sections and unknown ids are not in any scope.
     function selectFragment() {
       var id = window.location.hash.slice(1);
       // Read the hash directly: :target is not set yet at startup in WebKit.
@@ -589,10 +591,10 @@
           select(tabs[i]);
           // The browser may have tried to scroll while this panel was hidden.
           target.scrollIntoView();
-          return;
+          return true;
         }
       }
-      select(tabs[0]);
+      return false;
     }
 
     each(tabs, function (t, i) {
@@ -610,7 +612,8 @@
       });
     });
 
-    selectFragment();
+    if (!selectFragment()) select(current);
+    // A later shared or unknown fragment leaves the active scope alone.
     window.addEventListener('hashchange', selectFragment);
 
     // R-11.5: a PDF carries every scope. report.css's @media print block has

@@ -251,6 +251,18 @@ func TestSparklineColourFollowsPolarity(t *testing.T) {
 	}
 }
 
+func TestSparklineNeedsThreePoints(t *testing.T) {
+	for n, values := range [][]float64{nil, {1}, {1, 2}, {1, 2, 3}} {
+		cell := SparklineCell(values, Neutral)
+		if got, want := cell.HTML != "", n >= minSparklinePoints; got != want {
+			t.Errorf("%d points rendered a sparkline = %t, want %t: %q", n, got, want, cell.HTML)
+		}
+		if cell.Class != "n" {
+			t.Errorf("%d points: class = %q, want n", n, cell.Class)
+		}
+	}
+}
+
 // ── Share bar tests ─────────────────────────────────────────────────────────
 
 // TestShareBarExportsItsLabel asserts ShareBarCell emits
@@ -440,12 +452,35 @@ func TestChartsRejectNonFiniteValues(t *testing.T) {
 		if err := ValidateLineChart(c); err == nil || LineChartSVG(c) != "" {
 			t.Errorf("chart accepted non-finite value %v", v)
 		}
-		if cell := SparklineCell([]float64{5, v}, Neutral); cell.HTML != "" {
+		if cell := SparklineCell([]float64{5, 6, v}, Neutral); cell.HTML != "" {
 			t.Errorf("sparkline emitted SVG for non-finite value %v: %s", v, cell.HTML)
 		}
 		if cell := BarOnlyCell(v, 100); cell.DataX != "" || !strings.Contains(string(cell.HTML), "width:0px") {
 			t.Errorf("bar emitted an invalid width or export value for %v: %+v", v, cell)
 		}
+	}
+}
+
+func TestLineChartEndLabelsDoNotOverlap(t *testing.T) {
+	c := LineChart{
+		Title:   "Equal endings",
+		XLabels: []string{"Jan", "Feb"},
+		Series: []Series{
+			{Label: "A", Values: []float64{10, 0}, EndRaw: "$0 A"},
+			{Label: "B", Values: []float64{20, 0}, EndRaw: "$0 B"},
+			{Label: "C", Values: []float64{30, 0}, EndRaw: "$0 C"},
+		},
+		YTicks: []Tick{{Value: 0, Label: "0"}, {Value: 30, Label: "30"}},
+	}
+	var got []string
+	for _, label := range parseDoc(t, string(LineChartSVG(c))).Find(`svg text[dx="8"]`).EachIter() {
+		y, _ := label.Attr("y")
+		got = append(got, label.Text()+"@"+y)
+	}
+	// All three points sit on the plot floor (y=360); labels stack upward 14px apart.
+	want := []string{"$0 A@332.0", "$0 B@346.0", "$0 C@360.0"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("end labels = %v, want %v", got, want)
 	}
 }
 

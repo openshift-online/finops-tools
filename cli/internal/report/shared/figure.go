@@ -1,10 +1,12 @@
 package shared
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"html/template"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -146,6 +148,7 @@ func LineChartSVG(c LineChart) template.HTML {
 
 	// Draw each series. Colours are assigned by series index from the fixed
 	// palette (R-4.6), making a missing colour unrepresentable.
+	labels := make([]endLabel, 0, len(c.Series))
 	for si, s := range c.Series {
 		if len(s.Values) == 0 {
 			continue
@@ -187,17 +190,51 @@ func LineChartSVG(c LineChart) template.HTML {
 		// Direct label at the last point (R-4.16)
 		if s.EndRaw != "" {
 			lastIdx := len(s.Values) - 1
-			xPx := float64(padLeft) + float64(lastIdx)*xStep
-			yPx := y(s.Values[lastIdx])
-			// Text wears text tokens, never a series colour (R-4.15)
-			fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" dx="8" dy="0.3em" fill="var(--ink)" font-size="12">%s</text>`,
-				xPx, yPx, template.HTMLEscapeString(s.EndRaw))
+			labels = append(labels, endLabel{
+				x:    float64(padLeft) + float64(lastIdx)*xStep,
+				y:    y(s.Values[lastIdx]),
+				text: s.EndRaw,
+			})
 		}
+	}
+
+	// Text wears text tokens, never a series colour (R-4.15)
+	for _, l := range spaceEndLabels(labels, float64(padTop+plotHeight)) {
+		fmt.Fprintf(&b, `<text x="%.1f" y="%.1f" dx="8" dy="0.3em" fill="var(--ink)" font-size="12">%s</text>`,
+			l.x, l.y, template.HTMLEscapeString(l.text))
 	}
 
 	b.WriteString("</svg>")
 
 	return template.HTML(b.String()) //nolint:gosec // built from escaped strings and tokens
+}
+
+// endLabel is a series' direct label at its last point.
+type endLabel struct {
+	x, y float64
+	text string
+}
+
+// endLabelGap separates 12px label baselines enough that the text does not touch.
+const endLabelGap = 14
+
+// spaceEndLabels moves direct labels apart vertically and keeps them above
+// bottom. A chart has at most one label per series, so no label is dropped.
+// Labels at different x positions are spaced too: their rendered widths are
+// unknown here, and a few pixels of offset is cheaper than overlapping text.
+func spaceEndLabels(labels []endLabel, bottom float64) []endLabel {
+	slices.SortStableFunc(labels, func(a, b endLabel) int { return cmp.Compare(a.y, b.y) })
+	for i := 1; i < len(labels); i++ {
+		labels[i].y = max(labels[i].y, labels[i-1].y+endLabelGap)
+	}
+	for i := len(labels) - 1; i >= 0; i-- {
+		limit := bottom
+		if i+1 < len(labels) {
+			limit = labels[i+1].y - endLabelGap
+		}
+		labels[i].y = min(labels[i].y, limit)
+	}
+	return labels
 }
 
 // ValidateLineChart checks a LineChart for violations. There is no fourth
@@ -328,18 +365,23 @@ func BarOnlyCell(value, max float64) Cell {
 	}
 }
 
+// minSparklinePoints is the fewest values that show a trend.
+const minSparklinePoints = 3
+
 // SparklineCell returns a cell with a sparkline: a tiny line chart showing
 // trend. Colour is decided by (direction, polarity) exactly as a KPI delta is,
 // using the same two colours (modules.md § Sparkline).
 //
 // Sparklines carry no text and export as empty. That is correct where the
 // months are already columns in the same row (modules.md § Cell kinds).
+// Fewer than minSparklinePoints values render an empty cell: one point has no
+// line, and two points are a single change that the row already states.
 //
 // Class is "n" here too, for the reason given on ShareBarCell: the kind class
 // belongs to the kind, not to whoever remembers it at the call site.
 func SparklineCell(values []float64, p Polarity) Cell {
-	if len(values) == 0 {
-		return Cell{Class: "n", HTML: ""}
+	if len(values) < minSparklinePoints {
+		return Cell{Class: "n"}
 	}
 
 	const (
@@ -391,13 +433,8 @@ func SparklineCell(values []float64, p Polarity) Cell {
 		}
 	}
 
-	pathD := path.String()
-	if pathD == "" {
-		return Cell{Class: "n", HTML: ""}
-	}
-
 	svg := fmt.Sprintf(`<svg viewBox="0 0 %d %d" width="%d" height="%d" style="display:inline-block;vertical-align:middle"><path d="%s" fill="none" stroke="%s" stroke-width="1.5"/></svg>`,
-		w, h, w, h, pathD, stroke)
+		w, h, w, h, path.String(), stroke)
 
 	return Cell{
 		Class: "n",
