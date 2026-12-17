@@ -17,6 +17,7 @@ import (
 	"github.com/openshift-online/finops-tools/cli/internal/configstore"
 	"github.com/openshift-online/finops-tools/cli/internal/output"
 	"github.com/openshift-online/finops-tools/cli/internal/progress"
+	"github.com/openshift-online/finops-tools/core/accountreview"
 	"github.com/openshift-online/finops-tools/core/cost"
 	"github.com/openshift-online/finops-tools/core/extendedsupport"
 	"github.com/openshift-online/finops-tools/core/parallel"
@@ -204,6 +205,26 @@ func TestExtendedSupportListPreRunRejectsInvalidWorkers(t *testing.T) {
 }
 
 func TestRunExtendedSupportListUsesFetchHook(t *testing.T) {
+	previousOwner, previousEnrichOwners := extendedSupportListOwner, extendedSupportListEnrichOwners
+	extendedSupportListOwner = false
+	ownerCalls := 0
+	ownerFailure := ""
+	extendedSupportListEnrichOwners = func(_ *cobra.Command, _ configstore.File, targets []cost.AccountTarget, result extendedsupport.Result) (extendedsupport.Result, error) {
+		ownerCalls++
+		if len(targets) != 1 || result.Summary.Costs == nil || len(result.Summary.ByAccount) != 1 {
+			t.Fatal("owners ran before scan and cost enrichment:", result)
+		}
+		contact := accountreview.OwnerContact{OwnerEmail: "ops@example.com"}
+		if ownerFailure != "" {
+			contact = accountreview.OwnerContact{OwnerError: ownerFailure}
+		}
+		result.Summary.OwnersIncluded = true
+		result.Summary.AccountOwners = map[string]accountreview.OwnerContact{targets[0].AccountID: contact}
+		return result, nil
+	}
+	t.Cleanup(func() {
+		extendedSupportListOwner, extendedSupportListEnrichOwners = previousOwner, previousEnrichOwners
+	})
 	prevSkip := extendedSupportListSkipRegions
 	extendedSupportListSkipRegions = []string{" us-west-2 ", "us-west-2"}
 	t.Cleanup(func() { extendedSupportListSkipRegions = prevSkip })
@@ -314,6 +335,39 @@ func TestRunExtendedSupportListUsesFetchHook(t *testing.T) {
 	}
 	if costCalls != 2 {
 		t.Fatal("list did not enrich costs by default")
+	}
+	if ownerCalls != 0 {
+		t.Fatal("owner lookup ran without --owner")
+	}
+	ownerFlag := cmd.Flags().Lookup("owner")
+	if ownerFlag == nil || ownerFlag.DefValue != "false" {
+		t.Fatal("list --owner flag missing or enabled by default")
+	}
+	oldChanged := ownerFlag.Changed
+	t.Cleanup(func() { ownerFlag.Changed = oldChanged })
+	if err := cmd.Flags().Set("owner", "true"); err != nil {
+		t.Fatal(err)
+	}
+	extendedSupportListFormat = string(output.FormatJSON)
+	for _, failure := range []string{"", "operations contacts denied"} {
+		ownerFailure = failure
+		buf.Reset()
+		notices.Reset()
+		if err := runExtendedSupportList(cmd, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), `"amount": 15.24`) || !strings.Contains(buf.String(), "db-old") || !strings.Contains(buf.String(), `"owners_included": true`) {
+			t.Fatal("owner lookup lost costs or resources:", buf.String())
+		}
+		if failure == "" && !strings.Contains(buf.String(), "ops@example.com") {
+			t.Fatal(buf.String())
+		}
+		if failure != "" && (!strings.Contains(notices.String(), failure) || !strings.Contains(buf.String(), failure)) {
+			t.Fatal(buf.String(), notices.String())
+		}
+	}
+	if ownerCalls != 2 {
+		t.Fatal("owner flag did not trigger lookups:", ownerCalls)
 	}
 }
 

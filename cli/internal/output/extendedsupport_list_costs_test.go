@@ -10,6 +10,7 @@ import (
 )
 
 func TestExtendedSupportListChargesAppearOnlyInSummaries(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	result := fixtureExtendedSupportResult()
 	amount := 123.45
 	charges := &extendedsupport.SupportCharges{Amount: &amount, Currency: "USD"}

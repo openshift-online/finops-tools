@@ -76,6 +76,7 @@ func TestWriteExtendedSupportReportsUnknownResources(t *testing.T) {
 }
 
 func TestWriteExtendedSupportSeparatesPastSupportFromUnknown(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
 	for _, current := range []bool{false, true} {
 		t.Run(map[bool]string{false: "no current findings", true: "with current findings"}[current], func(t *testing.T) {
 			r := fixtureExtendedSupportResult()

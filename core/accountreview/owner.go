@@ -11,7 +11,7 @@ import (
 
 const (
 	defaultEmailDomain = "@redhat.com"
-	// OwnerTagKey is the Organizations tag key used to derive the owner email.
+	// OwnerTagKey is the Organizations tag key identifying the account owner.
 	OwnerTagKey = "owner"
 )
 
@@ -20,6 +20,21 @@ var (
 	ErrOwnerTagEmpty     = errors.New("owner tag empty")
 	ErrOwnerEmailInvalid = errors.New("owner email invalid")
 )
+
+// ResolveOwnerTagValue returns the owner tag value with surrounding whitespace
+// removed. It preserves case and does not interpret or validate an email address.
+func ResolveOwnerTagValue(tags []coreaccount.Tag) (string, error) {
+	for _, tag := range tags {
+		if strings.EqualFold(strings.TrimSpace(tag.Key), OwnerTagKey) {
+			value := strings.TrimSpace(tag.Value)
+			if value == "" {
+				return "", ErrOwnerTagEmpty
+			}
+			return value, nil
+		}
+	}
+	return "", ErrOwnerTagMissing
+}
 
 // ResolveOwnerEmail derives a recipient mailbox from the Organizations owner tag.
 //
@@ -36,20 +51,9 @@ func ResolveOwnerEmail(tags []coreaccount.Tag, emailDomain string) (string, erro
 		domain = "@" + domain
 	}
 
-	var value string
-	found := false
-	for _, tag := range tags {
-		if strings.EqualFold(strings.TrimSpace(tag.Key), OwnerTagKey) {
-			found = true
-			value = strings.TrimSpace(tag.Value)
-			break
-		}
-	}
-	if !found {
-		return "", ErrOwnerTagMissing
-	}
-	if value == "" {
-		return "", ErrOwnerTagEmpty
+	value, err := ResolveOwnerTagValue(tags)
+	if err != nil {
+		return "", err
 	}
 
 	email := value
