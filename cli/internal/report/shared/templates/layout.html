@@ -62,6 +62,12 @@ non-executable application/json island and is omitted when there is no data.
 {{- range .Rail}}
         <li><a href="{{.Href}}">{{.Label}}</a></li>
 {{- end}}
+{{- range .Panels}}
+{{- $panel := .ID}}
+{{- range .Rail}}
+        <li data-rail-panel="{{$panel}}"><a href="{{.Href}}">{{.Label}}</a></li>
+{{- end}}
+{{- end}}
       </ol>
     </nav>
     <main>
