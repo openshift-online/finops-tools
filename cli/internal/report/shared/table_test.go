@@ -463,6 +463,23 @@ func TestRowSubRejectsParentWithoutCells(t *testing.T) {
 	}
 }
 
+func TestDetailCellSpanCannotContinueIntoDataRow(t *testing.T) {
+	tb := twoColTable()
+	tb.Rows = []Row{
+		{Cells: []Cell{Key("Production"), Num("$1")}},
+		{Kind: RowSub, Cells: []Cell{spanned(Key("Detail"), 2), Num("$2")}},
+		{Kind: RowSub, Cells: []Cell{Num("$3")}},
+		{Cells: []Cell{Key("Staging"), Num("$4")}},
+	}
+	if err := Validate(tableReport(tb)); err != nil {
+		t.Fatalf("span within the detail rows: %v", err)
+	}
+	tb.Rows[1].Cells[0].RowSpan = 3
+	if err := Validate(tableReport(tb)); err == nil || !strings.Contains(err.Error(), "table row 2: a RowSub cell cannot span into a non-detail row") {
+		t.Fatalf("Validate = %v, want an error identifying the span from detail into data", err)
+	}
+}
+
 // TestEmptyTableRendersHeaderAndStrip covers Review Focus 1: a table with no
 // rows is a real state, not a panic. The scroller carries neither a max-height
 // nor a tabindex: both belong to the script, which sets them only when the

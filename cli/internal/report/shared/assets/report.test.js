@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 
 const {
   numOf, csvCell, guard, cellText, gridRows, csvBody, tsvBody, exportBody,
-  filterRowGroups,
+  filterRowGroups, visibleRowSpan,
   slug, fileBase,
 } = require('./report.js');
 
@@ -217,6 +217,22 @@ test('gridRows lets a span expire across a filtered-out row (R-7.5)', () => {
     ['G', 'a', '1'],
     ['H', 'c', '3'],
   ]);
+});
+
+test('closing detail rows shortens the layout span without changing the export grid', () => {
+  const rows = [
+    { cells: [cell('Production', 4), cell('Compute'), cell('1')] },
+    { skip: true, hidden: true, cells: [cell('Detail 1', 1, 2)] },
+    { skip: true, hidden: true, cells: [cell('Detail 2', 1, 2)] },
+    { cells: [cell('Network'), cell('2')] },
+    { cells: [cell('Staging'), cell('Storage'), cell('3')] },
+  ];
+  const exported = [['Production', 'Compute', '1'], ['Production', 'Network', '2'], ['Staging', 'Storage', '3']];
+  assert.equal(visibleRowSpan(rows, 0, 4), 2);
+  assert.deepEqual(gridRows(3, rows), exported);
+  rows[1].hidden = rows[2].hidden = false;
+  assert.equal(visibleRowSpan(rows, 0, 4), 4);
+  assert.deepEqual(gridRows(3, rows), exported);
 });
 
 test('gridRows pads a short row to the full width', () => {

@@ -132,6 +132,13 @@
     return cellText(v, !!numeric && td.classList.contains('n'));
   }
 
+  // Keep the declared grid independent of the span used for browser layout.
+  var declaredRowSpans = new WeakMap();
+
+  function declaredRowSpan(cell) {
+    return declaredRowSpans.get(cell) || cell.rowSpan;
+  }
+
   /* ── the grid walk (R-7.4, R-7.5) ──────────────────────────────────────── */
 
   // Walked as a grid, not as cell lists: a rowspan leaves later rows short,
@@ -184,7 +191,7 @@
       body.push({
         skip: r.hidden || r.classList.contains('sub'),
         cells: Array.prototype.map.call(r.cells, function (td) {
-          return { v: cellValue(td, numeric), rowSpan: td.rowSpan, colSpan: td.colSpan };
+          return { v: cellValue(td, numeric), rowSpan: declaredRowSpan(td), colSpan: td.colSpan };
         })
       });
     });
@@ -440,19 +447,49 @@
     }
   }
 
+  function visibleRowSpan(rows, start, span) {
+    var count = 0, end = Math.min(rows.length, start + span);
+    for (var i = start; i < end; i++) {
+      if (!rows[i].hidden) count++;
+    }
+    return count;
+  }
+
+  // The browser skips hidden rows when laying out a span. Shorten it without
+  // changing which rows belong to the declared group, even across filter runs.
+  function syncRowSpans(body) {
+    var rows = body.rows;
+    each(body.querySelectorAll('td[rowspan]'), function (cell) {
+      var row = cell.parentElement;
+      if (row.hidden) return;
+      var span = declaredRowSpan(cell);
+      if (span <= 1) return;
+      var visible = visibleRowSpan(rows, row.sectionRowIndex, span);
+      if (cell.rowSpan !== visible) {
+        declaredRowSpans.set(cell, span);
+        cell.rowSpan = visible;
+      }
+    });
+  }
+
   function wireTwist(host) {
-    each(host.querySelectorAll('button.twist'), function (b) {
+    var buttons = host.querySelectorAll('button.twist');
+    if (!buttons.length) return;
+    var body = buttons[0].closest('tbody');
+    each(buttons, function (b) {
       var row = b.closest('tr');
       showDetails(row, false);
       b.hidden = false;
       b.addEventListener('click', function () {
         var open = row.classList.toggle('on');
         showDetails(row, open);
+        syncRowSpans(body);
         b.textContent = open ? '▾' : '▸';
         b.setAttribute('aria-expanded', open ? 'true' : 'false');
         measureTable(host);
       });
     });
+    syncRowSpans(body);
   }
 
   /* ── filter ────────────────────────────────────────────────────────────── */
@@ -473,7 +510,7 @@
 
   function rowSpanOf(row) {
     var span = 1;
-    each(row.cells, function (cell) { span = Math.max(span, cell.rowSpan); });
+    each(row.cells, function (cell) { span = Math.max(span, declaredRowSpan(cell)); });
     return span;
   }
 
@@ -504,6 +541,7 @@
           return isDataRow(r) ? r.textContent.toLowerCase().indexOf(q) !== -1 : r.classList.contains('tot');
         }, applyRow);
       }
+      syncRowSpans(body);
       if (out) {
         out.textContent = shown === total
           ? cnt(total) + ' ' + noun
@@ -578,6 +616,13 @@
       measure(); // the revealed panel's tables measured to nothing while hidden
     }
 
+    function selectFromTab(tab) {
+      if (tab === current) return; // keep a section link when reselecting its tab
+      select(tab);
+      var id = tab.getAttribute('aria-controls');
+      window.history.replaceState(window.history.state, '', '#' + encodeURIComponent(id));
+    }
+
     // Selects the scope containing the fragment's target and reports whether
     // there was one. Shared sections and unknown ids are not in any scope.
     function selectFragment() {
@@ -598,7 +643,7 @@
     }
 
     each(tabs, function (t, i) {
-      t.addEventListener('click', function () { select(t); });
+      t.addEventListener('click', function () { selectFromTab(t); });
       t.addEventListener('keydown', function (e) {
         var last = tabs.length - 1, n = -1;
         if (e.key === 'ArrowRight') n = (i + 1) % tabs.length;
@@ -607,7 +652,7 @@
         else if (e.key === 'End') n = last;
         if (n < 0) return;
         e.preventDefault();
-        select(tabs[n]);
+        selectFromTab(tabs[n]);
         tabs[n].focus();
       });
     });
@@ -738,7 +783,7 @@
     module.exports = {
       numOf: numOf, csvCell: csvCell, guard: guard, cellText: cellText,
       cellValue: cellValue, gridRows: gridRows, tableRows: tableRows,
-      filterRowGroups: filterRowGroups,
+      filterRowGroups: filterRowGroups, visibleRowSpan: visibleRowSpan,
       csvBody: csvBody, tsvBody: tsvBody, exportBody: exportBody,
       slug: slug, fileBase: fileBase
     };

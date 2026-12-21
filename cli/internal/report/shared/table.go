@@ -82,7 +82,7 @@ type Cell struct {
 	DataX   string        // raw decimal value (exponent notation allowed) for a drawn cell (R-7.8)
 	Tone    string        // "bad" | "good" | "" — the result of Tone(direction, polarity)
 	HTML    template.HTML // pre-rendered inner markup; Text is ignored when set
-	RowSpan int
+	RowSpan int           // counts all rows, including RowSub; a detail cell cannot span into a data row
 	ColSpan int
 }
 
@@ -240,11 +240,25 @@ func (t Table) ViewModel(anchorID string) tableVM {
 
 func validateTableRows(rows []Row) error {
 	parentHasCells := false
+	detailSpanEnd, detailSpanRow := 0, 0
 	for i, row := range rows {
 		if row.Kind != RowSub {
+			if i < detailSpanEnd {
+				return fmt.Errorf("table row %d: a RowSub cell cannot span into a non-detail row", detailSpanRow+1)
+			}
 			parentHasCells = len(row.Cells) > 0
-		} else if !parentHasCells {
+			continue
+		}
+		if !parentHasCells {
 			return fmt.Errorf("table row %d: RowSub requires a parent row with at least one cell", i+1)
+		}
+		for _, cell := range row.Cells {
+			if cell.RowSpan > 1 {
+				end := i + min(cell.RowSpan, len(rows)-i)
+				if end > detailSpanEnd {
+					detailSpanEnd, detailSpanRow = end, i
+				}
+			}
 		}
 	}
 	return nil
