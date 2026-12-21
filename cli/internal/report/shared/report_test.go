@@ -517,6 +517,8 @@ func TestValidate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.report.Metric = "Net amortized cost"
+			tt.report.GeneratedAt = "2026-12-01 00:00:00 UTC"
 			err := Validate(tt.report)
 			if tt.wantErr {
 				if err == nil {
@@ -528,6 +530,25 @@ func TestValidate(t *testing.T) {
 				if err != nil {
 					t.Errorf("Validate() = %v; want nil", err)
 				}
+			}
+		})
+	}
+}
+
+func TestValidateRejectsInvalidProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Report)
+		want string
+	}{
+		{"missing generated time", func(r *Report) { r.GeneratedAt = " " }, "GeneratedAt is empty"},
+		{"duplicate metric", func(r *Report) { r.Meta = []MetaPair{{Term: " metric ", Value: "Other"}} }, `Meta restates "Metric"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := singlePanelReport()
+			tc.edit(&r)
+			if err := Validate(r); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate = %v, want %q", err, tc.want)
 			}
 		})
 	}

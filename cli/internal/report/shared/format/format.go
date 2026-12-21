@@ -75,6 +75,20 @@ func USD(v float64) string { return "$" + group(whole(math.Abs(v))) }
 
 func SUSD(v float64) string { return sign(math.Round(v)) + USD(v) }
 
+func minusOnly(v float64) string {
+	if math.Round(v) < 0 {
+		return Minus
+	}
+	return ""
+}
+
+// Amount formats a dollar amount without a plus sign. A negative amount
+// that rounds to zero is shown as $0.
+func Amount(v float64) string { return minusOnly(v) + USD(v) }
+
+// AmountCompact formats an amount at Money's magnitude thresholds.
+func AmountCompact(v float64) string { return minusOnly(v) + Money(v) }
+
 func Pct(v float64, dp int) string {
 	r := roundTo(v, dp)
 	return Signed(strconv.FormatFloat(r, 'f', dp, 64)) + "%"

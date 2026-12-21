@@ -19,14 +19,12 @@ import (
 // first module partial exists).
 func singlePanelReport() Report {
 	return Report{
-		Org:   "Cloud Financial Operations",
-		Title: "AWS Spend — Costs",
-		Slug:  "costs",
-		Month: "2026-07",
-		Meta: []MetaPair{
-			{Term: "Reporting month", Value: "July 2026"},
-			{Term: "Metric", Value: "Net amortized"},
-		},
+		Org:         "Cloud Financial Operations",
+		Title:       "AWS Spend — Costs",
+		Slug:        "costs",
+		Month:       "2026-07",
+		Metric:      "Net amortized cost",
+		GeneratedAt: "2026-08-01 00:00:00 UTC",
 		Panels: []Panel{{
 			Scope: Scope{ID: "all", Label: "All payers"},
 			Sections: []Section{
@@ -42,12 +40,13 @@ func singlePanelReport() Report {
 // the shared-section footnote.
 func twoPanelReport() Report {
 	r := Report{
-		Org:        "Cloud Financial Operations",
-		Title:      "AWS Spend — Executive Summary",
-		Slug:       "exec-summary",
-		Month:      "2026-07",
-		Meta:       []MetaPair{{Term: "Reporting month", Value: "July 2026"}},
-		Provenance: &Banner{Label: "Sample data", Text: "Sanitized run; figures are not production spend."},
+		Org:         "Cloud Financial Operations",
+		Title:       "AWS Spend — Executive Summary",
+		Slug:        "exec-summary",
+		Month:       "2026-07",
+		Metric:      "Net amortized cost",
+		GeneratedAt: "2026-08-01 00:00:00 UTC",
+		Provenance:  &Banner{Label: "Sample data", Text: "Sanitized run; figures are not production spend."},
 		Shared: []Section{
 			{ID: "s-fleet", Title: "Fleet composition"},
 		},

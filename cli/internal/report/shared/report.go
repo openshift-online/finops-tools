@@ -73,16 +73,26 @@ type Panel struct {
 
 // Report is the top-level view model for the HTML render layer.
 type Report struct {
-	Org        string // "Cloud Financial Operations"
-	Title      string
-	Slug       string // export filename stem, e.g. "costs" (R-7.11)
-	Month      string // "2026-07", for export filenames (R-7.11)
-	Meta       []MetaPair
-	Provenance *Banner   // nil for a production run; omitted entirely, never empty
-	Shared     []Section // sections that do not vary by scope (R-2.9)
-	Panels     []Panel
-	Footnotes  []string
-	SourceJSON string // the core struct marshalled once, for the JSON export (R-7.3)
+	Org         string // "Cloud Financial Operations"
+	Title       string
+	Slug        string // export filename stem, e.g. "costs" (R-7.11)
+	Month       string // "2026-07", for export filenames (R-7.11)
+	Metric      string // measurement basis, e.g. "Net amortized cost"
+	GeneratedAt string // formatted UTC run time
+	Meta        []MetaPair
+	Provenance  *Banner   // nil for a production run; omitted entirely, never empty
+	Shared      []Section // sections that do not vary by scope (R-2.9)
+	Panels      []Panel
+	Footnotes   []string
+	SourceJSON  string // the core struct marshalled once, for the JSON export (R-7.3)
+}
+
+func (r Report) provenanceMeta() [3]MetaPair {
+	return [3]MetaPair{
+		{Term: "Reporting month", Value: r.Month},
+		{Term: "Metric", Value: r.Metric},
+		{Term: "Generated", Value: r.GeneratedAt},
+	}
 }
 
 // Validate reports every structural violation it can see, as a joined error:
@@ -90,6 +100,23 @@ type Report struct {
 // partial a section names, including the contracts for tables and charts.
 func Validate(r Report) error {
 	var errs []error
+
+	for _, f := range []struct{ name, value string }{
+		{"Title", r.Title}, {"Slug", r.Slug}, {"Month", r.Month},
+		{"Metric", r.Metric}, {"GeneratedAt", r.GeneratedAt},
+	} {
+		if strings.TrimSpace(f.value) == "" {
+			errs = append(errs, fmt.Errorf("report %s is empty (R-7.12)", f.name))
+		}
+	}
+	derivedMeta := r.provenanceMeta()
+	for _, p := range r.Meta {
+		for _, derived := range derivedMeta {
+			if strings.EqualFold(strings.TrimSpace(p.Term), derived.Term) {
+				errs = append(errs, fmt.Errorf("report Meta restates %q (R-7.12)", derived.Term))
+			}
+		}
+	}
 
 	// A report must have at least one panel (R-2.8).
 	if len(r.Panels) == 0 {

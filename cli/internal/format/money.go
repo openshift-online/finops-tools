@@ -28,18 +28,6 @@ func FormatMoney(amount float64, currency string) string {
 	return fmt.Sprintf("%s %s", cur, FormatAmount(amount))
 }
 
-// FormatChartMoney formats currency and amount for chart axis labels (whole numbers when >= 1000).
-func FormatChartMoney(amount float64, currency string) string {
-	cur := strings.TrimSpace(currency)
-	if cur == "" {
-		cur = "USD"
-	}
-	if amount >= 1000 {
-		return fmt.Sprintf("%s %s", cur, FormatAmountWhole(amount))
-	}
-	return fmt.Sprintf("%s %s", cur, FormatAmount(amount))
-}
-
 func formatFixed(amount float64, decimals int) string {
 	s := fmt.Sprintf("%.*f", decimals, amount)
 	if decimals == 0 {

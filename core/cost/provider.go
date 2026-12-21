@@ -134,7 +134,12 @@ type AccountTarget struct {
 	// PayerAccountID is set when AccountID is a linked (member) account.
 	PayerAccountID string
 	// AWSConfig holds authenticated payer credentials for Cost Explorer (set by the CLI).
-	AWSConfig aws.Config
+	//
+	// It is never serialised. A report embeds its own source data as JSON for
+	// the reader to download, and credentials must not travel in it; aws.Config
+	// also carries func fields, which encoding/json refuses outright, so a
+	// report marshalling a target would fail at run time rather than at build.
+	AWSConfig aws.Config `json:"-"`
 	// DisplayName is the AWS Organizations account name when resolved by the CLI.
 	DisplayName string
 	// DisplayAlias is the configured finops alias when the target was selected by alias.

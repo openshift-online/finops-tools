@@ -33,12 +33,3 @@ func TestFormatMoney(t *testing.T) {
 		t.Errorf("FormatMoney default currency = %q", got)
 	}
 }
-
-func TestFormatChartMoney(t *testing.T) {
-	if got := FormatChartMoney(7927, "USD"); got != "USD 7,927" {
-		t.Errorf("large chart label = %q", got)
-	}
-	if got := FormatChartMoney(99.5, "USD"); got != "USD 99.50" {
-		t.Errorf("small chart label = %q", got)
-	}
-}

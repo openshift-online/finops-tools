@@ -586,6 +586,7 @@
       // A single-scope report has no tab strip and nothing to hide.
       var only = document.querySelector('.scope-panel');
       activeScope = attr(only, 'data-scope');
+      activeScopeLabel = attr(only, 'data-scope-label');
       return;
     }
 
@@ -694,10 +695,8 @@
     return txt(head) || host.getAttribute('data-name') || host.id || 'Table';
   }
 
-  // R-7.12: the bundle begins with a provenance block. It is read off the
-  // masthead rather than restated here, so the CSV says what the page says:
-  // the title, the scope on screen, then every metadata pair the report
-  // published — reporting month, metric and generated-at among them.
+  // R-7.12: the shell supplies required provenance to the masthead before
+  // any optional pairs. Read the same values the report displays.
   function provenanceRows() {
     var rows = [['Report', txt(document.querySelector('.masthead h1'))]];
     if (activeScopeLabel || activeScope) rows.push(['Scope', activeScopeLabel || activeScope]);
