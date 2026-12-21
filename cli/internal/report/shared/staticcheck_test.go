@@ -124,6 +124,11 @@ func TestStaticChecksCatchViolations(t *testing.T) {
 			doc:      `<script>console.log(1)</script><script>console.log(2)</script>`,
 			contains: "executable <script>",
 		},
+		{
+			name:     "duplicate decoded element ID",
+			doc:      `<div ID='spend&amp;cost'></div><span id="spend&#38;cost"></span>`,
+			contains: `duplicate generated id "spend&cost"`,
+		},
 	}
 
 	for _, tt := range tests {

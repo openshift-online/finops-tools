@@ -131,6 +131,7 @@ type panelVM struct {
 	TabID    string // id of the tab that controls it
 	Selected bool   // aria-selected on the tab; the first scope on load
 	Bands    []bandVM
+	Rail     []railItem
 }
 
 // railItem is one link in the contents rail.
@@ -179,6 +180,7 @@ func newShellVM(r Report) shellVM {
 		Multi:      multi,
 		Footnotes:  append([]string(nil), r.Footnotes...),
 		CSS:        InlineCSS(),
+		JS:         InlineJS(),
 		SourceJSON: escapeSourceJSON(r.SourceJSON),
 	}
 
@@ -204,14 +206,16 @@ func newShellVM(r Report) shellVM {
 		vm.Panels = append(vm.Panels, panel)
 	}
 
-	// One rail, built from the bands themselves so its hrefs cannot drift from
-	// the ids they point at: the shared sections, then the first panel's.
-	bands := append([]bandVM(nil), vm.Shared...)
-	if len(vm.Panels) > 0 {
-		bands = append(bands, vm.Panels[0].Bands...)
-	}
-	for _, b := range bands {
+	// Build each rail link from its band; the client shows shared links and
+	// the active panel's links without reconstructing anchors.
+	for _, b := range vm.Shared {
 		vm.Rail = append(vm.Rail, railItem{Href: "#" + b.AnchorID, Label: b.Title})
+	}
+	for i := range vm.Panels {
+		p := &vm.Panels[i]
+		for _, b := range p.Bands {
+			p.Rail = append(p.Rail, railItem{Href: "#" + b.AnchorID, Label: b.Title})
+		}
 	}
 
 	// R-8.7: say which sections ignore the scope axis. With one scope there is
@@ -276,7 +280,7 @@ func Render(w io.Writer, r Report) error {
 // checkRenderedIDs sees the IDs templates actually emit, including IDs that
 // depend on a partial's data, rather than maintaining a parallel list of them.
 func checkRenderedIDs(doc []byte) error {
-	seen := make(map[string]struct{})
+	var seen elementIDs
 	z := html.NewTokenizer(bytes.NewReader(doc))
 	for {
 		switch z.Next() {
@@ -290,12 +294,27 @@ func checkRenderedIDs(doc []byte) error {
 				if !bytes.Equal(key, []byte("id")) {
 					continue
 				}
-				if _, dup := seen[string(val)]; dup {
-					return fmt.Errorf("duplicate generated id %q", val)
+				if err := seen.add(val); err != nil {
+					return err
 				}
-				seen[string(val)] = struct{}{}
 				break
 			}
 		}
 	}
+}
+
+type elementIDs map[string]struct{}
+
+func (ids *elementIDs) add(id []byte) error {
+	if len(id) == 0 {
+		return nil
+	}
+	if _, exists := (*ids)[string(id)]; exists {
+		return fmt.Errorf("duplicate generated id %q", id)
+	}
+	if *ids == nil {
+		*ids = make(elementIDs)
+	}
+	(*ids)[string(id)] = struct{}{}
+	return nil
 }
