@@ -50,3 +50,45 @@ func TestNoASCIIHyphenInNegatives(t *testing.T) {
 		t.Errorf("SPct(-1, 1) contains ASCII hyphen: %q", SPct(-1, 1))
 	}
 }
+
+// TestAmount covers the formatter formatting.md § 2 has no entry for: an
+// exact figure that can legitimately be negative without being a delta.
+// Cost Explorer returns refunds, credits and Savings Plans negations
+// unfiltered, so a per-service breakdown carries them routinely, and USD
+// alone prints −$1,204 as $1,204 (formatting.md § 3.1).
+func TestAmount(t *testing.T) {
+	tests := []struct {
+		name, got, want string
+	}{
+		{"Amount negative", Amount(-1204), "−$1,204"},
+		{"Amount rounds to zero, no sign", Amount(-0.4), "$0"},
+		{"Amount zero", Amount(0), "$0"},
+		{"Amount positive wears no plus", Amount(1204), "$1,204"},
+		{"Amount groups millions", Amount(-1196500), "−$1,196,500"},
+
+		{"AmountCompact under a thousand", AmountCompact(-412), "−$412"},
+		{"AmountCompact at the thousands threshold", AmountCompact(-1000), "−$1K"},
+		{"AmountCompact at the millions threshold", AmountCompact(-1000000), "−$1.00M"},
+		{"AmountCompact at the billions threshold", AmountCompact(-1000000000), "−$1.00B"},
+		{"AmountCompact thousands", AmountCompact(580000), "$580K"},
+		{"AmountCompact millions", AmountCompact(4900000), "$4.90M"},
+		{"AmountCompact rounds to zero, no sign", AmountCompact(-0.4), "$0"},
+		{"AmountCompact zero", AmountCompact(0), "$0"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("got %q, want %q", tt.got, tt.want)
+			}
+		})
+	}
+
+	// Every negative wears U+2212, never an ASCII hyphen: the exporter
+	// normalises on the way out and a hyphen here would break alignment.
+	for _, s := range []string{Amount(-1204), AmountCompact(-1204), AmountCompact(-1.2e6)} {
+		if strings.Contains(s, "-") {
+			t.Errorf("%q contains an ASCII hyphen", s)
+		}
+	}
+}

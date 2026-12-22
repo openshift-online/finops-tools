@@ -167,7 +167,12 @@ func scopeFootnote(shared []Section) string {
 
 // newShellVM converts a validated Report into the shell's view model.
 func newShellVM(r Report) shellVM {
-	multi := len(r.Panels) > 1
+	panels := r.scopedPanels()
+	multi := len(panels) > 1
+	provenance := r.provenanceMeta()
+	meta := make([]MetaPair, 0, len(provenance)+len(r.Meta))
+	meta = append(meta, provenance[:]...)
+	meta = append(meta, r.Meta...)
 
 	vm := shellVM{
 		Org:        r.Org,
@@ -175,7 +180,7 @@ func newShellVM(r Report) shellVM {
 		Slug:       r.Slug,
 		Month:      r.Month,
 		Brand:      brandTag(r.Slug),
-		Meta:       r.Meta,
+		Meta:       meta,
 		Provenance: r.Provenance,
 		Multi:      multi,
 		Footnotes:  append([]string(nil), r.Footnotes...),
@@ -190,7 +195,7 @@ func newShellVM(r Report) shellVM {
 		vm.Shared = append(vm.Shared, bandVM{Section: s, AnchorID: s.ID})
 	}
 
-	for i, p := range r.Panels {
+	for i, p := range panels {
 		panel := panelVM{
 			Scope:    p.Scope,
 			ID:       "panel-" + p.Scope.ID,

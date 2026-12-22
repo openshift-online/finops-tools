@@ -3,8 +3,11 @@ package shared
 import (
 	"fmt"
 	"html/template"
+	"strconv"
 	"strings"
 	"unicode"
+
+	sfmt "github.com/openshift-online/finops-tools/cli/internal/report/shared/format"
 )
 
 // Table is the view model for the section_table partial: the one table module
@@ -66,7 +69,9 @@ type Row struct {
 }
 
 // Cell is one body cell. Text is already formatted (R-1.2): nothing in this
-// package formats a number.
+// package formats a number for display, and the AmountCell helper is the one
+// formatting exception — it exists to keep display text and the DataX sort
+// and export value from drifting apart.
 //
 // HTML carries pre-rendered inner markup for the cell kinds Task 9 draws
 // (share bar, bar-only, sparkline, heat cell) and is emitted unescaped, so it
@@ -96,6 +101,20 @@ func KeyGloss(text, gloss string) Cell { return Cell{Text: text, Class: "k", Glo
 // Num is a numeric cell: right-aligned, mono, tabular-nums, and the class the
 // exporter's numeric branch looks for (R-7.7).
 func Num(text string) Cell { return Cell{Text: text, Class: "n"} }
+
+// AmountCell is a numeric cell for a dollar amount: the display text is
+// whole-dollar (sfmt.Amount, formatting.md § 4) while the sort and export
+// value is the full-precision decimal carried in DataX, so a client-side
+// re-sort distinguishes 10.43 from 10.09 instead of tying both at $10
+// (R-6.10, R-7.8). The raw decimal is what the exporter reads; the data-x
+// path bypasses text parsing entirely.
+func AmountCell(v float64) Cell {
+	return Cell{
+		Text:  sfmt.Amount(v),
+		Class: "n",
+		DataX: strconv.FormatFloat(v, 'f', -1, 64),
+	}
+}
 
 // Quiet is a secondary value, set in muted ink.
 func Quiet(text string) Cell { return Cell{Text: text, Class: "q"} }

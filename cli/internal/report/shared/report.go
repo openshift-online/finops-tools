@@ -73,16 +73,64 @@ type Panel struct {
 
 // Report is the top-level view model for the HTML render layer.
 type Report struct {
-	Org        string // "Cloud Financial Operations"
-	Title      string
-	Slug       string // export filename stem, e.g. "costs" (R-7.11)
-	Month      string // "2026-07", for export filenames (R-7.11)
-	Meta       []MetaPair
-	Provenance *Banner   // nil for a production run; omitted entirely, never empty
-	Shared     []Section // sections that do not vary by scope (R-2.9)
-	Panels     []Panel
+	Org    string // "Cloud Financial Operations"
+	Title  string
+	Slug   string // export filename stem, e.g. "costs" (R-7.11)
+	Month  string // "2026-07", for export filenames (R-7.11)
+	Metric string // measurement basis, e.g. "Net amortized cost"
+	// Window is the provenance metadata's reporting window: an inclusive
+	// "YYYY-MM-DD – YYYY-MM-DD" span for a multi-month report, or a single
+	// "YYYY-MM" month. Empty falls back to Month, so a single-month report
+	// needs to set only Month. Month stays authoritative for export
+	// filenames (R-7.11) and the shell's data-month attribute.
+	Window      string
+	GeneratedAt string // formatted UTC run time
+	Meta        []MetaPair
+	Provenance  *Banner   // nil for a production run; omitted entirely, never empty
+	Shared      []Section // sections that do not vary by scope (R-2.9)
+	Panels      []Panel
+	// Scope is the single-panel scope, filled by the report builder from
+	// its actual targets (R-2.3). A one-panel report renders under this
+	// scope rather than a hardcoded one, so a costs report can say "All
+	// accounts (3 payers)" or name the single account it fetched. A report
+	// with a scope axis (more than one panel) ignores it.
+	Scope      Scope
 	Footnotes  []string
 	SourceJSON string // the core struct marshalled once, for the JSON export (R-7.3)
+}
+
+// scopedPanels returns the panels a render actually draws. A single-panel
+// report takes its scope from Report.Scope — set by the builder from the
+// actual targets — falling back to the panel's own scope when the report
+// did not set one, and defaulting the ID to "all" so the shell's reserved
+// panel id and the single-panel anchors keep their shape (R-2.3).
+//
+// The default fires only when Report.Scope is set: a builder that left
+// Report.Scope AND the panel's scope empty must fail Validate's empty-ID
+// check rather than be silently repaired, or the render layer never sees
+// the mistake.
+func (r Report) scopedPanels() []Panel {
+	panels := append([]Panel(nil), r.Panels...)
+	if len(panels) == 1 && (strings.TrimSpace(r.Scope.ID) != "" || strings.TrimSpace(r.Scope.Label) != "") {
+		s := r.Scope
+		if s.ID == "" {
+			s.ID = "all"
+		}
+		panels[0].Scope = s
+	}
+	return panels
+}
+
+func (r Report) provenanceMeta() [3]MetaPair {
+	window := strings.TrimSpace(r.Window)
+	if window == "" {
+		window = r.Month
+	}
+	return [3]MetaPair{
+		{Term: "Reporting window", Value: window},
+		{Term: "Metric", Value: r.Metric},
+		{Term: "Generated", Value: r.GeneratedAt},
+	}
 }
 
 // Validate reports every structural violation it can see, as a joined error:
@@ -91,15 +139,39 @@ type Report struct {
 func Validate(r Report) error {
 	var errs []error
 
+	for _, f := range []struct{ name, value string }{
+		{"Title", r.Title}, {"Slug", r.Slug}, {"Month", r.Month},
+		{"Metric", r.Metric}, {"GeneratedAt", r.GeneratedAt},
+	} {
+		if strings.TrimSpace(f.value) == "" {
+			errs = append(errs, fmt.Errorf("report %s is empty (R-7.12)", f.name))
+		}
+	}
+	derivedMeta := r.provenanceMeta()
+	for _, p := range r.Meta {
+		for _, derived := range derivedMeta {
+			if strings.EqualFold(strings.TrimSpace(p.Term), derived.Term) {
+				errs = append(errs, fmt.Errorf("report Meta restates %q (R-7.12)", derived.Term))
+			}
+		}
+	}
+
 	// A report must have at least one panel (R-2.8).
 	if len(r.Panels) == 0 {
 		errs = append(errs, errors.New("report has zero panels"))
 	}
 
+	// Validate the panels the render will actually draw: a single-panel
+	// report takes its scope from Report.Scope (see scopedPanels), so a
+	// report that sets only Report.Scope and leaves the panel's scope
+	// empty must still pass the scope checks rather than fail on an ID
+	// the render never uses.
+	panels := r.scopedPanels()
+
 	// Check all panels (scoped sections + shared sections).
 	// Copy r.Shared to avoid slice aliasing.
 	allSections := append([]Section{}, r.Shared...)
-	for _, panel := range r.Panels {
+	for _, panel := range panels {
 		allSections = append(allSections, panel.Sections...)
 	}
 
@@ -109,7 +181,7 @@ func Validate(r Report) error {
 	// repeated or carrying whitespace produces the duplicate and unreachable
 	// anchors the namespacing rule exists to prevent (R-2.3, R-10.2).
 	seenScopes := make(map[string]bool)
-	for pi, panel := range r.Panels {
+	for pi, panel := range panels {
 		switch id := panel.Scope.ID; {
 		case id == "":
 			errs = append(errs, fmt.Errorf("panel %d scope %q has empty ID", pi, panel.Scope.Label))
@@ -122,7 +194,7 @@ func Validate(r Report) error {
 	}
 
 	// Track IDs within each panel to detect duplicates.
-	for pi, panel := range r.Panels {
+	for pi, panel := range panels {
 		seen := make(map[string]bool)
 		for _, s := range panel.Sections {
 			if s.ID == "" {
@@ -155,7 +227,7 @@ func Validate(r Report) error {
 	// ("source-data", "panel-all"). Collect the complete set the render will
 	// emit directly — under the same conditions layout.html emits it. Render
 	// also checks the buffered markup for IDs emitted by partial templates.
-	multi := len(r.Panels) > 1
+	multi := len(panels) > 1
 	ids := make(map[string]string) // generated id -> first place it comes from
 	addID := func(id, where string) {
 		if id == "" {
@@ -183,7 +255,7 @@ func Validate(r Report) error {
 	for _, s := range r.Shared {
 		addID(s.ID, fmt.Sprintf("shared section %q", s.ID))
 	}
-	for _, p := range r.Panels {
+	for _, p := range panels {
 		if p.Scope.ID == "" {
 			continue // already reported above
 		}

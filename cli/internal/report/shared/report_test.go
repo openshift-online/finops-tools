@@ -145,6 +145,57 @@ func TestValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			// A single-panel report may set its scope only on Report (filled
+			// by the builder from its actual targets); the panel's own scope
+			// is then optional and the ID defaults to "all".
+			name: "single-panel scope on the report, not the panel",
+			report: Report{
+				Org:   "Cloud Financial Operations",
+				Title: "Test Report",
+				Slug:  "test",
+				Month: "2026-11",
+				Scope: Scope{Label: "871234567890 (Prod payer)"},
+				Panels: []Panel{
+					{
+						Sections: []Section{
+							{
+								ID:    "s-summary",
+								Title: "Summary",
+								VM:    struct{ Label string }{Label: "test"},
+							},
+						},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			// Window replaces Month in the provenance block only; Month stays
+			// required for export filenames (R-7.11).
+			name: "multi-month window",
+			report: Report{
+				Org:    "Cloud Financial Operations",
+				Title:  "Test Report",
+				Slug:   "test",
+				Month:  "2026-11",
+				Window: "2026-08-01 – 2026-11-30",
+				Panels: []Panel{
+					{
+						Scope: Scope{ID: "all", Label: "All"},
+						Sections: []Section{
+							{
+								ID:    "s-summary",
+								Title: "Summary",
+								VM:    struct{ Label string }{Label: "test"},
+							},
+						},
+					},
+				},
+			},
+			wantErr: false,
+		},
+
+		{
 			name: "VM is a map",
 			report: Report{
 				Org:   "Cloud Financial Operations",
@@ -517,6 +568,8 @@ func TestValidate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.report.Metric = "Net amortized cost"
+			tt.report.GeneratedAt = "2026-12-01 00:00:00 UTC"
 			err := Validate(tt.report)
 			if tt.wantErr {
 				if err == nil {
@@ -528,6 +581,29 @@ func TestValidate(t *testing.T) {
 				if err != nil {
 					t.Errorf("Validate() = %v; want nil", err)
 				}
+			}
+		})
+	}
+}
+
+func TestValidateRejectsInvalidProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*Report)
+		want string
+	}{
+		{"missing generated time", func(r *Report) { r.GeneratedAt = " " }, "GeneratedAt is empty"},
+		{"duplicate metric", func(r *Report) { r.Meta = []MetaPair{{Term: " metric ", Value: "Other"}} }, `Meta restates "Metric"`},
+		{"restates the reporting window", func(r *Report) {
+			r.Meta = []MetaPair{{Term: "Reporting window", Value: "2026-08 – 2026-11"}}
+		}, `Meta restates "Reporting window"`},
+	} {
+
+		t.Run(tc.name, func(t *testing.T) {
+			r := singlePanelReport()
+			tc.edit(&r)
+			if err := Validate(r); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate = %v, want %q", err, tc.want)
 			}
 		})
 	}

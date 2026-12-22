@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openshift-online/finops-tools/core/cost"
 	corereport "github.com/openshift-online/finops-tools/core/report"
 	coresp "github.com/openshift-online/finops-tools/core/report/savingsplans"
-	"github.com/openshift-online/finops-tools/core/cost"
 )
 
 func TestRenderCostsHTML(t *testing.T) {
@@ -43,10 +43,10 @@ func TestRenderCostsHTML(t *testing.T) {
 	for _, want := range []string{
 		"Costs Report",
 		"RH Control Production",
-		"USD 1,000.00",
+		"$1,000",
 		"Member",
 		"Amazon EC2",
-		`<svg class="daily-chart"`,
+		`role="img"`,
 		"2026-05-23",
 		"2026-05-24",
 	} {
@@ -209,9 +209,9 @@ func TestRenderSavingsPlansHTML_linkedOmitsStatusColumn(t *testing.T) {
 		StartDate:   "2026-01-01",
 		EndDate:     "2026-03-31",
 		Accounts: []coresp.AccountReport{{
-			AccountName: "Linked Member",
-			IsLinked:    true,
-			CoverageAverage: coresp.PeriodAverage{Percentage: 72.0, OK: true},
+			AccountName:        "Linked Member",
+			IsLinked:           true,
+			CoverageAverage:    coresp.PeriodAverage{Percentage: 72.0, OK: true},
 			UtilizationAverage: coresp.PeriodAverage{Percentage: 88.0, OK: true},
 			Coverage: []coresp.MonthlyMetric{
 				{Month: "2026-01", Percentage: 72.0},
@@ -405,6 +405,32 @@ func TestFormatAccountSummary(t *testing.T) {
 	}})
 	if s != "Member Production" {
 		t.Errorf("got %q", s)
+	}
+}
+
+func TestFormatAccountSummaryAlwaysNamesEveryAccount(t *testing.T) {
+	// The collapse above ten accounts now lives only in the Costs masthead
+	// (costsMeta). This summary is shared with the cost-anomalies report,
+	// which must name every account regardless of how many there are.
+	ten := make([]cost.AccountTarget, 10)
+	for i := range ten {
+		ten[i] = cost.AccountTarget{DisplayName: "Account"}
+	}
+	if s := FormatAccountSummary(ten); s != strings.Repeat("Account, ", 9)+"Account" {
+		t.Errorf("ten accounts = %q, want the names listed", s)
+	}
+
+	eleven := append(ten, cost.AccountTarget{DisplayName: "Account"}) //nolint:gocritic // a new slice is intended
+	if s := FormatAccountSummary(eleven); s != strings.Repeat("Account, ", 10)+"Account" {
+		t.Errorf("eleven accounts = %q, want the names listed", s)
+	}
+
+	many := make([]cost.AccountTarget, 3)
+	for i := range many {
+		many[i] = cost.AccountTarget{DisplayName: "Account"}
+	}
+	if s := FormatAccountSummary(many); s != strings.Repeat("Account, ", 2)+"Account" {
+		t.Errorf("three accounts = %q, want the names listed", s)
 	}
 }
 

@@ -163,3 +163,20 @@ func TestSpProgressRingSVG(t *testing.T) {
 		t.Errorf("ring svg unexpected: %s", svg)
 	}
 }
+
+// TestHtmlEscape travelled here with htmlEscape when daily_chart.go was
+// deleted; the savings-plans chart is the helper's only caller.
+func TestHtmlEscape(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"plain", "plain"},
+		{"O'Brien", "O&#39;Brien"},
+		{`a&b<c>d"e'f`, "a&amp;b&lt;c&gt;d&quot;e&#39;f"},
+	}
+	for _, tt := range tests {
+		if got := htmlEscape(tt.in); got != tt.want {
+			t.Errorf("htmlEscape(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

@@ -75,7 +75,7 @@ non-executable application/json island and is omitted when there is no data.
       {{template "band" .Context}}
 {{- end}}
 {{- range .Panels}}
-      <div class="scope-panel" id="{{.ID}}" data-scope="{{.Scope.ID}}"{{if $.Multi}} role="tabpanel" aria-labelledby="{{.TabID}}"{{end}}>
+      <div class="scope-panel" id="{{.ID}}" data-scope="{{.Scope.ID}}" data-scope-label="{{.Scope.Label}}"{{if $.Multi}} role="tabpanel" aria-labelledby="{{.TabID}}"{{end}}>
 {{- if $.Multi}}
         <h2 class="scopehead">{{.Scope.Label}}</h2>
 {{- end}}

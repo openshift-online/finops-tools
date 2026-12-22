@@ -569,3 +569,15 @@ func formatCompactUSD(amount float64) string {
 		return fmt.Sprintf("%s%.0f", prefix, amount)
 	}
 }
+
+// htmlEscape escapes a string for interpolation into hand-built SVG markup.
+// It moved here from daily_chart.go when the costs report converted to the
+// shared render layer: this file is its only remaining caller.
+func htmlEscape(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	s = strings.ReplaceAll(s, `"`, "&quot;")
+	s = strings.ReplaceAll(s, "'", "&#39;")
+	return s
+}
