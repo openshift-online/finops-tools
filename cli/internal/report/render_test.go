@@ -408,9 +408,10 @@ func TestFormatAccountSummary(t *testing.T) {
 	}
 }
 
-func TestFormatAccountSummaryCountsAboveTheThreshold(t *testing.T) {
-	// A live run printed 2,313 account names into the masthead and the
-	// <title>. Above the threshold the summary is the cardinality.
+func TestFormatAccountSummaryAlwaysNamesEveryAccount(t *testing.T) {
+	// The collapse above ten accounts now lives only in the Costs masthead
+	// (costsMeta). This summary is shared with the cost-anomalies report,
+	// which must name every account regardless of how many there are.
 	ten := make([]cost.AccountTarget, 10)
 	for i := range ten {
 		ten[i] = cost.AccountTarget{DisplayName: "Account"}
@@ -420,13 +421,16 @@ func TestFormatAccountSummaryCountsAboveTheThreshold(t *testing.T) {
 	}
 
 	eleven := append(ten, cost.AccountTarget{DisplayName: "Account"}) //nolint:gocritic // a new slice is intended
-	if s := FormatAccountSummary(eleven); s != "11 accounts" {
-		t.Errorf("eleven accounts = %q, want \"11 accounts\"", s)
+	if s := FormatAccountSummary(eleven); s != strings.Repeat("Account, ", 10)+"Account" {
+		t.Errorf("eleven accounts = %q, want the names listed", s)
 	}
 
-	many := make([]cost.AccountTarget, 2313)
-	if s := FormatAccountSummary(many); s != "2,313 accounts" {
-		t.Errorf("2313 accounts = %q, want \"2,313 accounts\"", s)
+	many := make([]cost.AccountTarget, 3)
+	for i := range many {
+		many[i] = cost.AccountTarget{DisplayName: "Account"}
+	}
+	if s := FormatAccountSummary(many); s != strings.Repeat("Account, ", 2)+"Account" {
+		t.Errorf("three accounts = %q, want the names listed", s)
 	}
 }
 

@@ -461,6 +461,56 @@ func TestSingleScopePanelCarriesNoScopeHeading(t *testing.T) {
 	}
 }
 
+// TestSinglePanelScopeComesFromReportScope covers R-2.3: a single-panel
+// report's scope is filled by the report builder from its actual targets
+// (Report.Scope), overriding the panel's own scope; multi-panel reports
+// ignore Report.Scope because the axis is the panels.
+func TestSinglePanelScopeComesFromReportScope(t *testing.T) {
+	r := singlePanelReport()
+	r.Scope = Scope{ID: "acct", Label: "871234567890 (Prod payer)"}
+	doc := renderString(t, r)
+	if !strings.Contains(doc, `data-scope="acct"`) {
+		t.Error("panel does not carry the Report.Scope ID")
+	}
+	if !strings.Contains(doc, `data-scope-label="871234567890 (Prod payer)"`) {
+		t.Error("panel does not carry the Report.Scope label")
+	}
+	if strings.Contains(doc, "All payers") {
+		t.Error("panel kept the panel's own scope label instead of Report.Scope")
+	}
+	if n := strings.Count(doc, `id="panel-acct"`); n != 1 {
+		t.Errorf("found %d panel-acct elements, want 1", n)
+	}
+
+	// Multi-panel reports ignore Report.Scope: the axis is the panels.
+	two := twoPanelReport()
+	two.Scope = Scope{ID: "ignored", Label: "Ignored"}
+	doc = renderString(t, two)
+	if strings.Contains(doc, "ignored") || strings.Contains(doc, "Ignored") {
+		t.Error("multi-panel report used Report.Scope, which only names a single-panel scope")
+	}
+}
+
+// TestProvenanceMetaShowsReportingWindow covers the masthead provenance block:
+// the term is "Reporting window" and the value is Report.Window, falling back
+// to Month so a single-month report needs only Month.
+func TestProvenanceMetaShowsReportingWindow(t *testing.T) {
+	r := singlePanelReport()
+	doc := renderString(t, r)
+	if !strings.Contains(doc, "<dt>Reporting window</dt><dd>2026-07</dd>") {
+		t.Error("single-month report does not show Month as the reporting window")
+	}
+
+	r.Window = "2026-08-01 – 2026-11-30"
+	doc = renderString(t, r)
+	if !strings.Contains(doc, "<dt>Reporting window</dt><dd>2026-08-01 – 2026-11-30</dd>") {
+		t.Error("report does not show its multi-month reporting window")
+	}
+	if !strings.Contains(doc, `data-month="2026-07"`) {
+		t.Error("data-month no longer carries Month for export filenames (R-7.11)")
+	}
+}
+
 // TestProvenanceOmittedWhenNil covers R-8.6 and the "omit, never empty" rule.
 func TestProvenanceOmittedWhenNil(t *testing.T) {
 	r := singlePanelReport()

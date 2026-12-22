@@ -52,3 +52,38 @@ func TestRenderCostsHTMLDailyChart(t *testing.T) {
 		t.Error("expected embedded SVG chart, not Chart.js canvas")
 	}
 }
+
+func TestDailyXLabelsThirtyPointsGetExactlyEightSpreadLabels(t *testing.T) {
+	items := make([]cost.DailyCostItem, 30)
+	for i := range items {
+		items[i] = cost.DailyCostItem{
+			Date:   time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, i).Format("2006-01-02"),
+			Amount: float64(i),
+		}
+	}
+
+	labels := dailyXLabels(items)
+	labelled := 0
+	for i, l := range labels {
+		if l != "" {
+			labelled++
+			if l != items[i].Date {
+				t.Errorf("label %q at index %d does not match the item's date %q", l, i, items[i].Date)
+			}
+		}
+	}
+	if labelled != 8 {
+		t.Errorf("%d labels for 30 points, want exactly 8", labelled)
+	}
+	if labels[0] != items[0].Date || labels[29] != items[29].Date {
+		t.Errorf("endpoints not labelled: first = %q, last = %q", labels[0], labels[29])
+	}
+
+	// Fewer points than maxLabels: every point keeps its label.
+	short := dailyXLabels(items[:3])
+	for i, l := range short {
+		if l != items[i].Date {
+			t.Errorf("short series label %d = %q, want %q", i, l, items[i].Date)
+		}
+	}
+}

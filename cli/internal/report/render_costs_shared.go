@@ -61,14 +61,14 @@ func costsReport(r corereport.CostsReport) (shared.Report, error) {
 		return shared.Report{}, fmt.Errorf("marshal costs report for the JSON export: %w", err)
 	}
 
-	// R-8.4: one figure, formatted once. The summary KPI, the account table's
-	// total row and the service table's total row are all this string, so two
-	// sections showing the total cannot disagree.
+	// R-8.4: one figure, formatted once. The summary KPI and the total rows of
+	// the account and service tables are all the same amount.
 	total := r.Total
 	totalText := sfmt.Amount(total)
 
 	window := costsWindow(r)
 	basis := metricLabel(r.Metric)
+	scope := costsScope(r)
 
 	sections := []shared.Section{
 		{
@@ -87,7 +87,7 @@ func costsReport(r corereport.CostsReport) (shared.Report, error) {
 				"cost-by-account", "Account", "accounts",
 				basis+" by linked account"+forWindow(window)+
 					". The total row is the report total, the same figure the summary shows.",
-				rankedRows(r.ByAccount, cost.GroupByAccount), total, totalText),
+				rankedRows(r.ByAccount, cost.GroupByAccount), total),
 		},
 	}
 
@@ -115,7 +115,7 @@ func costsReport(r corereport.CostsReport) (shared.Report, error) {
 				"cost-by-service", "Service", "services",
 				basis+" by AWS service"+forWindow(window)+
 					". The total row is the report total, the same figure the summary shows.",
-				rankedRows(r.ByService, cost.GroupByService), total, totalText),
+				rankedRows(r.ByService, cost.GroupByService), total),
 		},
 		shared.Section{
 			ID:      "s-daily",
@@ -131,17 +131,39 @@ func costsReport(r corereport.CostsReport) (shared.Report, error) {
 		Title:       costsTitle,
 		Slug:        costsSlug,
 		Month:       costsMonth(r),
+		Window:      window,
 		Metric:      basis,
 		GeneratedAt: formatGeneratedAt(r.GeneratedAt),
-		Meta:        costsMeta(r, window),
+		Meta:        costsMeta(r),
+		Scope:       scope,
 		Panels: []shared.Panel{{
-			Scope:    shared.Scope{ID: "all", Label: "All accounts"},
+			Scope:    scope,
 			Sections: sections,
 		}},
 		Footnotes:  costsFootnotes(r, basis, window),
 		SourceJSON: string(source),
 	}
 	return doc, nil
+}
+
+// costsScope is the report's panel scope, from the targets the run actually
+// fetched: the resolved names of a small explicit set, or the cardinality of a
+// large one (R-2.3). A report scoped to a subset of accounts no longer claims
+// the organization root. The n == 0 case exists for tests and the empty
+// report, not a live run: BuildCostsReport refuses to build without accounts.
+func costsScope(r corereport.CostsReport) shared.Scope {
+	switch n := len(r.Accounts); {
+	case n == 0:
+		return shared.Scope{ID: "all", Label: "All accounts"}
+	case n <= costsAccountSummaryThreshold:
+		labels := make([]string, 0, n)
+		for _, a := range r.Accounts {
+			labels = append(labels, a.AccountDisplayName())
+		}
+		return shared.Scope{ID: "accounts", Label: strings.Join(labels, ", ")}
+	default:
+		return shared.Scope{ID: "accounts", Label: sfmt.Count(float64(n)) + " accounts"}
+	}
 }
 
 // costsCurrencySupported refuses a report the formatters cannot express.
@@ -192,8 +214,9 @@ func costsKPIs(r corereport.CostsReport, total float64, totalText, basis, window
 			Value:    dailyAverage,
 			Sub:      daysSub,
 			Polarity: shared.HigherIsWorse,
-			Why: "The total divided by the number of days measured: the days in the daily " +
-				"series, or the length of the window when the report has no daily series.",
+			Why: "The total divided by the number of days in the reporting window, " +
+				"inclusive of both end dates; the daily series is only the fallback when " +
+				"the dates cannot be read.",
 		},
 		{
 			Label:    "Linked accounts",
@@ -210,18 +233,18 @@ func costsKPIs(r corereport.CostsReport, total float64, totalText, basis, window
 	}}
 }
 
-// windowDays is the number of days the average is divided by: the days the
-// report actually has data for, or the length of the window when there is no
-// daily series. Zero means the average cannot be computed and the KPI renders
-// as absent rather than as a fabricated figure (R-8.3).
+// windowDays is the number of days the average is divided by: the length of
+// the reporting window, inclusive of both end dates. Cost Explorer drops
+// zero-cost days from the daily series, so the series undercounts a sparse
+// window ($0/$30/$0 is 3 days, not 1); it is only the fallback, used when the
+// dates cannot be parsed or end precedes start. Zero means the average cannot
+// be computed and the KPI renders as absent rather than as a fabricated
+// figure (R-8.3).
 func windowDays(r corereport.CostsReport) int {
-	if n := len(r.Daily); n > 0 {
-		return n
-	}
 	start, errStart := time.Parse(dateLayout, r.StartDate)
 	end, errEnd := time.Parse(dateLayout, r.EndDate)
 	if errStart != nil || errEnd != nil || end.Before(start) {
-		return 0
+		return len(r.Daily)
 	}
 	return int(end.Sub(start).Hours()/24) + 1
 }
@@ -287,7 +310,7 @@ func ouTreeRows(items []cost.CostBreakdownItem) []costsRow {
 
 // rankedTable is the Account and Service table: key, amount, share, and a
 // pinned total row carrying the report total (R-8.4).
-func rankedTable(id, keyHead, noun, caption string, rows []costsRow, total float64, totalText string) shared.Table {
+func rankedTable(id, keyHead, noun, caption string, rows []costsRow, total float64) shared.Table {
 	t := shared.Table{
 		ID:   id,
 		Name: id,
@@ -304,13 +327,13 @@ func rankedTable(id, keyHead, noun, caption string, rows []costsRow, total float
 	for _, row := range rows {
 		t.Rows = append(t.Rows, shared.Row{Cells: []shared.Cell{
 			shared.Key(row.key),
-			shared.Num(sfmt.Amount(row.amount)),
+			shared.AmountCell(row.amount),
 			shareCell(row.amount, total),
 		}})
 	}
 	t.Rows = append(t.Rows, shared.Row{Kind: shared.RowTotal, Cells: []shared.Cell{
 		shared.Key("Total"),
-		shared.Num(totalText),
+		shared.AmountCell(total),
 		shared.Num(shareText(total, total)),
 	}})
 	return t
@@ -342,7 +365,7 @@ func ouTable(items []cost.CostBreakdownItem, total float64, basis string) shared
 		t.Rows = append(t.Rows, shared.Row{Cells: []shared.Cell{
 			shared.Key(row.key),
 			shared.Quiet(row.parent),
-			shared.Num(sfmt.Amount(row.amount)),
+			shared.AmountCell(row.amount),
 			shareCell(row.amount, total),
 		}})
 	}
@@ -380,7 +403,7 @@ func dailyFigure(items []cost.DailyCostItem, window, basis string) shared.Figure
 	for _, item := range items {
 		table.Rows = append(table.Rows, shared.Row{Cells: []shared.Cell{
 			shared.Key(item.Date),
-			shared.Num(sfmt.Amount(item.Amount)),
+			shared.AmountCell(item.Amount),
 		}})
 		values = append(values, item.Amount)
 	}
@@ -409,20 +432,17 @@ func dailyFigure(items []cost.DailyCostItem, window, basis string) shared.Figure
 	return fig
 }
 
-// dailyXLabels labels at most eight points. A month of dates written out in
-// full overlap into an unreadable band; the skipped labels are empty strings
-// so the remaining ones stay on their own x positions.
+// dailyXLabels labels at most maxLabels points spread evenly across the
+// series, always including the first and last date. A month of dates written
+// out in full overlaps into an unreadable band; the skipped labels are empty
+// strings so the remaining ones stay on their own x positions.
 func dailyXLabels(items []cost.DailyCostItem) []string {
 	const maxLabels = 8
-	stride := (len(items) + maxLabels - 1) / maxLabels
-	if stride < 1 {
-		stride = 1
-	}
 	labels := make([]string, len(items))
-	for i, item := range items {
-		if i%stride == 0 || i == len(items)-1 {
-			labels[i] = item.Date
-		}
+	count := min(maxLabels, len(items))
+	for k := range count {
+		i := k * (len(items) - 1) / max(count-1, 1)
+		labels[i] = items[i].Date
 	}
 	return labels
 }
@@ -487,12 +507,23 @@ func axisCap(values []float64) string { return "The " + axisClause(values) + "."
 
 // ── masthead, footnotes and small strings ───────────────────────────────────
 
-func costsMeta(r corereport.CostsReport, window string) []shared.MetaPair {
+// costsAccountSummaryThreshold is the point at which the Costs masthead
+// stops naming accounts and states how many there are. A live run put 2,313
+// names into the page title and the header; past a dozen the list is not
+// information. Only the Costs masthead collapses: the anomaly report and any
+// other FormatAccountSummary caller keep naming every account.
+const costsAccountSummaryThreshold = 10
+
+// costsMeta is the masthead's report-specific metadata. The reporting window
+// is NOT in here: provenanceMeta derives it from Report.Window, and a second
+// pair would restate it (R-7.12).
+func costsMeta(r corereport.CostsReport) []shared.MetaPair {
 	var meta []shared.MetaPair
-	if window != "" {
-		meta = append(meta, shared.MetaPair{Term: "Window", Value: window})
+	summary := formatAccountSummary(r.Accounts)
+	if len(r.Accounts) > costsAccountSummaryThreshold {
+		summary = sfmt.Count(float64(len(r.Accounts))) + " accounts"
 	}
-	if summary := formatAccountSummary(r.Accounts); summary != "" {
+	if summary != "" {
 		meta = append(meta, shared.MetaPair{Term: "Accounts", Value: summary})
 	}
 	return meta

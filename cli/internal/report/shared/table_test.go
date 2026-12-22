@@ -122,6 +122,14 @@ func TestTableCellKinds(t *testing.T) {
 			want: `<td><span class="chip chip-crit">Critical</span></td>`,
 		},
 		{
+			// AmountCell: whole-dollar text, full-precision data-x, so the
+			// client-side sort keys on 10.43 rather than the rounded "$10"
+			// text (R-6.10, R-7.8).
+			name: "Amount cell, full precision in data-x",
+			cell: AmountCell(10.43),
+			want: `<td class="n" data-x="10.43">$10</td>`,
+		},
+		{
 			name: "Bar only, value in data-x",
 			cell: Cell{Class: "n", DataX: "55.2", HTML: template.HTML(`<span class="sb"><i></i></span>`)},
 			want: `<td class="n" data-x="55.2"><span class="sb"><i></i></span></td>`,

@@ -121,8 +121,8 @@ func TestCostsReportSections(t *testing.T) {
 	if len(doc.Panels) != 1 {
 		t.Fatalf("panels = %d, want 1 (single scope, no tab strip)", len(doc.Panels))
 	}
-	if doc.Panels[0].Scope.ID != "all" {
-		t.Errorf("scope id = %q, want \"all\"", doc.Panels[0].Scope.ID)
+	if got := doc.Panels[0].Scope; got.ID != "accounts" || got.Label != "RH Control Production" {
+		t.Errorf("scope = {ID: %q, Label: %q}, want the report's single account (R-2.3)", got.ID, got.Label)
 	}
 
 	want := []string{"s-totals", "s-account", "s-ou", "s-service", "s-daily"}
@@ -554,7 +554,7 @@ func TestRenderCostsHTMLPassesStaticChecks(t *testing.T) {
 	}
 	meta := between(buf.String(), "<dl>", "</dl>")
 	for _, want := range []string{
-		"<dt>Reporting month</dt><dd>2026-05</dd>",
+		"<dt>Reporting window</dt><dd>2026-04-25 – 2026-05-24</dd>",
 		"<dt>Metric</dt><dd>Net amortized cost</dd>",
 		"<dt>Generated</dt><dd>2026-05-26 10:00:00 UTC</dd>",
 	} {
@@ -741,5 +741,70 @@ func TestCostsOUTableDoesNotSort(t *testing.T) {
 	}
 	if strings.Contains(ou, "data-sort") {
 		t.Error("the OU table's headers are still sortable in the markup")
+	}
+}
+
+// TestWindowDaysUsesTheWindowNotTheSeries: Cost Explorer drops zero-cost
+// days from the daily series, so a $0/$30/$0 window must still divide by 3.
+func TestWindowDaysUsesTheWindowNotTheSeries(t *testing.T) {
+	r := costsFixture()
+	r.StartDate = "2026-05-22"
+	r.EndDate = "2026-05-24"
+	r.Daily = []cost.DailyCostItem{{Date: "2026-05-23", Amount: 30}}
+	if got := windowDays(r); got != 3 {
+		t.Errorf("windowDays = %d, want 3 (window length, not the 1-day series)", got)
+	}
+
+	// The KPI states the average over the whole window.
+	kpis := mustCostsReport(t, r).Panels[0].Sections[0].VM.(shared.KPIRow).KPIs
+	if kpis[1].Value != "$333" || kpis[1].Sub != "3 days" {
+		t.Errorf("daily average = %q / %q, want $333 / 3 days", kpis[1].Value, kpis[1].Sub)
+	}
+}
+
+func TestWindowDaysFallsBackToSeriesWhenDatesUnreadable(t *testing.T) {
+	r := costsFixture()
+	r.StartDate = "not-a-date"
+	r.EndDate = "2026-05-24"
+	if got := windowDays(r); got != len(r.Daily) {
+		t.Errorf("windowDays = %d, want %d (series length)", got, len(r.Daily))
+	}
+
+	r.StartDate = "2026-05-24"
+	r.EndDate = "2026-05-22" // end before start
+	if got := windowDays(r); got != len(r.Daily) {
+		t.Errorf("windowDays = %d, want %d (series length)", got, len(r.Daily))
+	}
+
+	// Neither dates nor series: no average at all.
+	r.Daily = nil
+	if got := windowDays(r); got != 0 {
+		t.Errorf("windowDays = %d, want 0", got)
+	}
+}
+
+// TestCostsMetaCollapsesAboveTenAccounts: only the Costs masthead collapses;
+// formatAccountSummary (shared with the anomalies report) keeps naming.
+func TestCostsMetaCollapsesAboveTenAccounts(t *testing.T) {
+	accounts := make([]cost.AccountTarget, 11)
+	for i := range accounts {
+		accounts[i] = cost.AccountTarget{
+			AccountID:   "1111111111" + string(rune('0'+i%10)) + "1",
+			DisplayName: "Account " + string(rune('A'+i)),
+		}
+	}
+
+	r := costsFixture()
+	r.Accounts = accounts
+	if s := costsMeta(r); s[0].Value != "11 accounts" {
+		t.Errorf("costsMeta accounts = %q, want \"11 accounts\"", s[0].Value)
+	}
+	if s := formatAccountSummary(accounts); strings.Contains(s, "11 accounts") || !strings.Contains(s, "Account K") {
+		t.Errorf("formatAccountSummary = %q, want every account named", s)
+	}
+
+	r.Accounts = accounts[:10]
+	if s := costsMeta(r); s[0].Value != formatAccountSummary(accounts[:10]) {
+		t.Errorf("costsMeta accounts = %q, want the joined names", s[0].Value)
 	}
 }
